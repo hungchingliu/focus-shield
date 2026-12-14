@@ -1,0 +1,42 @@
+[project]
+name = "focus-shield"
+version = "0.1.0"
+description = "FocusShield — Screen Time DataHub (AWS + ClickHouse + Airflow + PostgreSQL + FastAPI + React)"
+requires-python = ">=3.11"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "mypy>=1.13.0",
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "ruff>=0.8.0",
+]
+
+# Workspace members are registered as each package is implemented (starting in M1):
+# [tool.uv.workspace]
+# members = ["libs/contracts", "services/generator", "services/etl-worker", "services/api"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["libs", "services"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "T20"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["T20"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_unused_configs = true
+namespace_packages = true
+explicit_package_bases = true
+exclude = ["^infra/", "^services/web-ui/"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["libs", "services"]
+addopts = "-ra -q"

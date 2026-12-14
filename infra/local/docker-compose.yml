@@ -39,6 +39,25 @@ services:
       retries: 20
       start_period: 10s
 
+  postgres:
+    image: postgres:16-alpine
+    container_name: focus-shield-postgres
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: focus_shield
+      POSTGRES_PASSWORD: focus_shield
+      POSTGRES_DB: focus_shield
+    volumes:
+      - ./postgres/01-create-airflow-db.sql:/docker-entrypoint-initdb.d/01-create-airflow-db.sql:ro
+      - ./postgres/02-init-focus-shield.sql:/docker-entrypoint-initdb.d/02-init-focus-shield.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U focus_shield -d focus_shield >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+
   etl-worker:
     build:
       context: ../..
@@ -65,4 +84,94 @@ services:
         condition: service_healthy
       clickhouse:
         condition: service_healthy
+    restart: unless-stopped
+
+  airflow:
+    build:
+      context: ../..
+      dockerfile: services/airflow/Dockerfile
+    container_name: focus-shield-airflow
+    ports:
+      - "8080:8080"
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://focus_shield:focus_shield@postgres:5432/airflow
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+      AIRFLOW__WEBSERVER__SECRET_KEY: focus-shield-local-dev-secret
+      AIRFLOW_ADMIN_USER: admin
+      AIRFLOW_ADMIN_PASSWORD: admin
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_PORT: 8123
+      CLICKHOUSE_USER: focus_shield
+      CLICKHOUSE_PASSWORD: focus_shield
+      CLICKHOUSE_DATABASE: focus_shield
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: focus_shield
+      POSTGRES_PASSWORD: focus_shield
+      POSTGRES_DB: focus_shield
+    volumes:
+      - ../../services/airflow/dags:/opt/airflow/dags:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/health >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 25s
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ../..
+      dockerfile: services/api/Dockerfile
+    container_name: focus-shield-api
+    ports:
+      - "8000:8000"
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: focus_shield
+      POSTGRES_PASSWORD: focus_shield
+      POSTGRES_DB: focus_shield
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_PORT: 8123
+      CLICKHOUSE_USER: focus_shield
+      CLICKHOUSE_PASSWORD: focus_shield
+      CLICKHOUSE_DATABASE: focus_shield
+      API_CORS_ORIGINS: http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/ready').read()\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
+  web-ui:
+    build:
+      context: ../..
+      dockerfile: services/web-ui/Dockerfile
+    container_name: focus-shield-web-ui
+    ports:
+      - "3000:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:80/ >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 5s
     restart: unless-stopped

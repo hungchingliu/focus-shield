@@ -1,4 +1,4 @@
-.PHONY: help sync lint format test up down logs verify-m1
+.PHONY: help sync lint format test ui-install ui-lint ui-build ui-dev up down logs verify-m1 verify-m2
 
 COMPOSE_FILE := infra/local/docker-compose.yml
 
@@ -18,6 +18,18 @@ format: ## Format Python code with ruff
 test: ## Run pytest across libs and services
 	uv run pytest
 
+ui-install: ## Install React Web UI dependencies
+	npm --prefix services/web-ui install
+
+ui-lint: ## Lint React Web UI
+	npm --prefix services/web-ui run lint
+
+ui-build: ## Build React Web UI production bundle
+	npm --prefix services/web-ui run build
+
+ui-dev: ## Start React Web UI dev server (http://localhost:5173)
+	npm --prefix services/web-ui run dev
+
 up: ## Start local Docker Compose stack (M1+)
 	docker compose -f $(COMPOSE_FILE) up -d --build
 
@@ -29,3 +41,6 @@ logs: ## Tail local Docker Compose logs
 
 verify-m1: ## Run M1 end-to-end POC smoke test
 	scripts/verify_m1_poc.sh
+
+verify-m2: ## Run M2 OLAP + FastAPI + React E2E verification
+	scripts/verify_m2_olap_api.sh

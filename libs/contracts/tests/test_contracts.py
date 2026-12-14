@@ -9,7 +9,14 @@ from pydantic import ValidationError
 
 from focus_shield.contracts import (
     ActivityCategory,
+    AppBreakdownItem,
+    CategoryBreakdownItem,
+    DailyTrendPoint,
+    DailyTrendsResponse,
+    ErrorDetail,
+    ErrorEnvelope,
     RawActivityEvent,
+    RawEventDrilldownItem,
     build_raw_s3_key,
     parse_s3_event_notification,
     split_event_at_utc_midnight,
@@ -155,3 +162,77 @@ def test_parse_s3_event_invalid_key_raises() -> None:
     )
     with pytest.raises(ValueError, match="canonical pattern"):
         parse_s3_event_notification(body)
+
+
+def test_api_error_envelope_shape() -> None:
+    envelope = ErrorEnvelope(
+        error=ErrorDetail(
+            code="INVALID_DATE_RANGE",
+            message="'from' date must be on or before 'to' date.",
+        )
+    )
+    assert envelope.model_dump() == {
+        "error": {
+            "code": "INVALID_DATE_RANGE",
+            "message": "'from' date must be on or before 'to' date.",
+        }
+    }
+
+
+def test_api_contract_models_validate() -> None:
+    trend = DailyTrendsResponse(
+        start_date=date(2026, 12, 12),
+        end_date=date(2026, 12, 14),
+        device_id="iphone-15-pro",
+        items=[
+            DailyTrendPoint(
+                metric_date=date(2026, 12, 14),
+                total_duration_sec=3600,
+                session_count=5,
+                unique_apps_count=3,
+                top_category="Social",
+                top_app="Instagram",
+            )
+        ],
+    )
+    assert len(trend.items) == 1
+
+    cat = CategoryBreakdownItem(
+        category="Social",
+        total_duration_sec=1800,
+        session_count=3,
+        share_pct=50.0,
+    )
+    assert cat.share_pct == 50.0
+
+    app_item = AppBreakdownItem(
+        metric_date=date(2026, 12, 14),
+        device_id="iphone-15-pro",
+        device_name="iPhone 15 Pro",
+        source="ios-screentime-mock",
+        app_name="YouTube",
+        category="Entertainment",
+        total_duration_sec=1470,
+        session_count=1,
+        avg_session_sec=1470,
+        peak_hour_utc=13,
+        sample_title="System Design Deep Dive",
+    )
+    assert app_item.peak_hour_utc == 13
+
+    drill = RawEventDrilldownItem(
+        event_id=UUID("550e8400-e29b-41d4-a716-446655440000"),
+        event_date=date(2026, 12, 14),
+        source="ios-screentime-mock",
+        device_id="iphone-15-pro",
+        device_name="iPhone 15 Pro",
+        app_name="YouTube",
+        title="System Design Deep Dive",
+        category="Entertainment",
+        started_at=datetime(2026, 12, 14, 13, 0, 0, tzinfo=UTC),
+        ended_at=datetime(2026, 12, 14, 13, 24, 30, tzinfo=UTC),
+        duration_sec=1470,
+        metadata={"pickups": 1},
+    )
+    assert drill.duration_sec == 1470
+

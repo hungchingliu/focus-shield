@@ -1,0 +1,234 @@
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+import pytest
+
+from focus_shield_airflow.rollup import (
+    RollupQualityError,
+    extract_clickhouse_rollups,
+    upsert_postgres_summaries,
+    verify_rollup_quality,
+)
+from focus_shield_airflow.sql import (
+    CLICKHOUSE_APP_ROLLUP_SQL,
+    CLICKHOUSE_CATEGORY_ROLLUP_SQL,
+    CLICKHOUSE_DEVICE_ROLLUP_SQL,
+)
+
+
+@dataclass
+class FakeCHResult:
+    column_names: Sequence[str]
+    result_rows: Sequence[Sequence[Any]]
+
+
+class FakeCHClient:
+    def __init__(self, responses: dict[str, FakeCHResult]) -> None:
+        self._responses = responses
+        self.queries: list[tuple[str, Mapping[str, Any] | None]] = []
+
+    def query(
+        self,
+        query: str,
+        parameters: Mapping[str, Any] | None = None,
+    ) -> FakeCHResult:
+        self.queries.append((query, parameters))
+        return self._responses[query]
+
+
+class FakePostgresCursor:
+    def __init__(
+        self,
+        *,
+        fetchone_result: tuple[Any, ...] | None = None,
+        fail_on_executemany: bool = False,
+    ) -> None:
+        self._fetchone_result = fetchone_result
+        self._fail_on_executemany = fail_on_executemany
+        self.executed: list[tuple[str, Mapping[str, Any] | None]] = []
+        self.executed_many: list[tuple[str, list[Mapping[str, Any]]]] = []
+
+    def execute(self, query: str, params: Mapping[str, Any] | None = None) -> None:
+        self.executed.append((query, params))
+
+    def executemany(self, query: str, vars_list: Iterable[Mapping[str, Any]]) -> None:
+        if self._fail_on_executemany:
+            raise RuntimeError("simulated db error")
+        self.executed_many.append((query, list(vars_list)))
+
+    def fetchone(self) -> tuple[Any, ...] | None:
+        return self._fetchone_result
+
+    def __enter__(self) -> FakePostgresCursor:
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        return None
+
+
+class FakePostgresConnection:
+    def __init__(self, cursor: FakePostgresCursor) -> None:
+        self._cursor = cursor
+        self.committed = False
+        self.rolled_back = False
+
+    def cursor(self) -> FakePostgresCursor:
+        return self._cursor
+
+    def commit(self) -> None:
+        self.committed = True
+
+    def rollback(self) -> None:
+        self.rolled_back = True
+
+    def close(self) -> None:
+        return None
+
+
+def test_extract_clickhouse_rollups_uses_final_and_serializes_rows() -> None:
+    client = FakeCHClient(
+        {
+            CLICKHOUSE_DEVICE_ROLLUP_SQL: FakeCHResult(
+                column_names=[
+                    "metric_date",
+                    "device_id",
+                    "device_name",
+                    "total_duration_sec",
+                    "session_count",
+                    "unique_apps_count",
+                    "top_category",
+                    "top_app",
+                ],
+                result_rows=[
+                    (
+                        "2026-12-14",
+                        "iphone-15-pro",
+                        "iPhone 15 Pro",
+                        3600,
+                        4,
+                        2,
+                        "Social",
+                        "Instagram",
+                    )
+                ],
+            ),
+            CLICKHOUSE_CATEGORY_ROLLUP_SQL: FakeCHResult(
+                column_names=[
+                    "metric_date",
+                    "device_id",
+                    "category",
+                    "total_duration_sec",
+                    "session_count",
+                ],
+                result_rows=[
+                    ("2026-12-14", "iphone-15-pro", "Social", 2400, 2),
+                    ("2026-12-14", "iphone-15-pro", "Entertainment", 1200, 2),
+                ],
+            ),
+            CLICKHOUSE_APP_ROLLUP_SQL: FakeCHResult(
+                column_names=[
+                    "metric_date",
+                    "device_id",
+                    "device_name",
+                    "source",
+                    "app_name",
+                    "category",
+                    "total_duration_sec",
+                    "session_count",
+                    "avg_session_sec",
+                    "peak_hour_utc",
+                    "sample_title",
+                ],
+                result_rows=[
+                    (
+                        "2026-12-14",
+                        "iphone-15-pro",
+                        "iPhone 15 Pro",
+                        "ios-screentime-mock",
+                        "Instagram",
+                        "Social",
+                        2400,
+                        2,
+                        1200,
+                        20,
+                        "Reels feed",
+                    ),
+                ],
+            ),
+        }
+    )
+
+    payload = extract_clickhouse_rollups("2026-12-14", client)
+    assert payload["metric_date"] == "2026-12-14"
+    assert len(payload["device_rows"]) == 1
+    assert payload["device_rows"][0]["top_app"] == "Instagram"
+    assert len(payload["category_rows"]) == 2
+    assert len(payload["app_rows"]) == 1
+    assert all("FINAL" in q for q, _ in client.queries)
+
+
+def test_upsert_postgres_summaries_commits_in_single_transaction() -> None:
+    cursor = FakePostgresCursor()
+    conn = FakePostgresConnection(cursor)
+    payload = {
+        "metric_date": "2026-12-14",
+        "device_rows": [{"device_id": "iphone-15-pro"}],
+        "category_rows": [{"category": "Social"}],
+        "app_rows": [{"app_name": "Instagram"}],
+    }
+
+    counts = upsert_postgres_summaries(payload, conn)
+    assert counts == {"device_rows": 1, "category_rows": 1, "app_rows": 1}
+    assert conn.committed is True
+    assert conn.rolled_back is False
+    assert len(cursor.executed_many) == 3
+    assert all("ON CONFLICT" in sql for sql, _ in cursor.executed_many)
+
+
+def test_upsert_postgres_summaries_rolls_back_on_error() -> None:
+    cursor = FakePostgresCursor(fail_on_executemany=True)
+    conn = FakePostgresConnection(cursor)
+    payload = {
+        "metric_date": "2026-12-14",
+        "device_rows": [{"device_id": "iphone-15-pro"}],
+        "category_rows": [],
+        "app_rows": [],
+    }
+
+    with pytest.raises(RuntimeError, match="simulated db error"):
+        upsert_postgres_summaries(payload, conn)
+
+    assert conn.committed is False
+    assert conn.rolled_back is True
+
+
+def test_verify_rollup_quality_passes_when_totals_match() -> None:
+    cursor = FakePostgresCursor(fetchone_result=(3600, 3600, 3600, 0))
+    conn = FakePostgresConnection(cursor)
+
+    metrics = verify_rollup_quality("2026-12-14", conn)
+    assert metrics == {
+        "device_total": 3600,
+        "category_total": 3600,
+        "app_total": 3600,
+        "negative_rows": 0,
+    }
+
+
+def test_verify_rollup_quality_raises_on_mismatch() -> None:
+    cursor = FakePostgresCursor(fetchone_result=(3600, 3500, 3600, 0))
+    conn = FakePostgresConnection(cursor)
+
+    with pytest.raises(RollupQualityError, match="Duration mismatch"):
+        verify_rollup_quality("2026-12-14", conn)
+
+
+def test_verify_rollup_quality_raises_on_negative_rows() -> None:
+    cursor = FakePostgresCursor(fetchone_result=(3600, 3600, 3600, 1))
+    conn = FakePostgresConnection(cursor)
+
+    with pytest.raises(RollupQualityError, match="negative rollup rows"):
+        verify_rollup_quality("2026-12-14", conn)

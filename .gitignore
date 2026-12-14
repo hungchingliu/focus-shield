@@ -29,6 +29,7 @@ postgres-data/
 node_modules/
 services/web-ui/dist/
 services/web-ui/.vite/
+*.tsbuildinfo
 
 # Terraform
 .terraform/

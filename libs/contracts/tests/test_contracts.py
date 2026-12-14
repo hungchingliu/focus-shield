@@ -1,0 +1,157 @@
+from __future__ import annotations
+
+import json
+from datetime import UTC, date, datetime, timedelta, timezone
+from uuid import UUID
+
+import pytest
+from pydantic import ValidationError
+
+from focus_shield.contracts import (
+    ActivityCategory,
+    RawActivityEvent,
+    build_raw_s3_key,
+    parse_s3_event_notification,
+    split_event_at_utc_midnight,
+)
+
+
+def _sample_event(
+    *,
+    started_at: datetime | None = None,
+    ended_at: datetime | None = None,
+    duration_sec: int = 1200,
+) -> RawActivityEvent:
+    start = started_at or datetime(2026, 12, 14, 13, 0, 0, tzinfo=UTC)
+    end = ended_at or (start + timedelta(seconds=duration_sec))
+    return RawActivityEvent(
+        event_id=UUID("550e8400-e29b-41d4-a716-446655440000"),
+        source="ios-screentime-mock",
+        device_id="iphone-15-pro",
+        device_name="iPhone 15 Pro",
+        app_name="YouTube",
+        title="System Design Deep Dive",
+        category=ActivityCategory.ENTERTAINMENT,
+        started_at=start,
+        ended_at=end,
+        duration_sec=duration_sec,
+        metadata={"pickups": 1},
+    )
+
+
+def test_raw_activity_event_valid_and_timezone_normalized() -> None:
+    tz_plus8 = timezone(timedelta(hours=8))
+    event = _sample_event(
+        started_at=datetime(2026, 12, 14, 21, 0, 0, tzinfo=tz_plus8),
+        ended_at=datetime(2026, 12, 14, 21, 20, 0, tzinfo=tz_plus8),
+        duration_sec=1200,
+    )
+    assert event.started_at.tzinfo == UTC
+    assert event.started_at.hour == 13
+    assert event.ended_at.hour == 13
+
+
+def test_raw_activity_event_rejects_naive_timestamp() -> None:
+    with pytest.raises(ValidationError, match="timezone-aware"):
+        _sample_event(
+            started_at=datetime(2026, 12, 14, 13, 0, 0),
+            ended_at=datetime(2026, 12, 14, 13, 20, 0),
+            duration_sec=1200,
+        )
+
+
+def test_raw_activity_event_rejects_mismatched_duration() -> None:
+    with pytest.raises(ValidationError, match="duration_sec"):
+        _sample_event(
+            started_at=datetime(2026, 12, 14, 13, 0, 0, tzinfo=UTC),
+            ended_at=datetime(2026, 12, 14, 13, 20, 0, tzinfo=UTC),
+            duration_sec=600,
+        )
+
+
+def test_raw_activity_event_rejects_non_positive_interval() -> None:
+    start = datetime(2026, 12, 14, 13, 0, 0, tzinfo=UTC)
+    with pytest.raises(ValidationError, match="strictly greater"):
+        _sample_event(started_at=start, ended_at=start, duration_sec=10)
+
+
+def test_split_event_same_day_unchanged() -> None:
+    event = _sample_event()
+    segments = split_event_at_utc_midnight(event)
+    assert segments == [event]
+
+
+def test_split_event_ending_exact_midnight_unchanged() -> None:
+    start = datetime(2026, 12, 14, 23, 50, 0, tzinfo=UTC)
+    end = datetime(2026, 12, 15, 0, 0, 0, tzinfo=UTC)
+    event = _sample_event(started_at=start, ended_at=end, duration_sec=600)
+    assert split_event_at_utc_midnight(event) == [event]
+
+
+def test_split_event_across_midnight_deterministic() -> None:
+    start = datetime(2026, 12, 14, 23, 45, 0, tzinfo=UTC)
+    end = datetime(2026, 12, 15, 0, 25, 0, tzinfo=UTC)
+    event = _sample_event(started_at=start, ended_at=end, duration_sec=2400)
+
+    first_run = split_event_at_utc_midnight(event)
+    second_run = split_event_at_utc_midnight(event)
+
+    assert len(first_run) == 2
+    assert first_run == second_run
+    assert first_run[0].started_at == start
+    assert first_run[0].ended_at == datetime(2026, 12, 15, 0, 0, 0, tzinfo=UTC)
+    assert first_run[0].duration_sec == 900
+    assert first_run[1].started_at == datetime(2026, 12, 15, 0, 0, 0, tzinfo=UTC)
+    assert first_run[1].ended_at == end
+    assert first_run[1].duration_sec == 1500
+    assert first_run[0].event_id != first_run[1].event_id
+    assert first_run[0].event_id != event.event_id
+
+
+def test_parse_s3_event_notification_decodes_key() -> None:
+    key = build_raw_s3_key("ios-screentime-mock", date(2026, 12, 14), "batch-001")
+    encoded_key = key.replace("=", "%3D")
+    body = json.dumps(
+        {
+            "Records": [
+                {
+                    "eventSource": "aws:s3",
+                    "eventName": "ObjectCreated:Put",
+                    "s3": {
+                        "bucket": {"name": "focus-shield-raw-logs"},
+                        "object": {"key": encoded_key},
+                    },
+                }
+            ]
+        }
+    )
+
+    refs = parse_s3_event_notification(body)
+    assert len(refs) == 1
+    assert refs[0].bucket == "focus-shield-raw-logs"
+    assert refs[0].key == key
+    assert refs[0].source == "ios-screentime-mock"
+    assert refs[0].event_date == date(2026, 12, 14)
+    assert refs[0].batch_id == "batch-001"
+
+
+def test_parse_s3_test_event_returns_empty() -> None:
+    body = json.dumps({"Service": "Amazon S3", "Event": "s3:TestEvent"})
+    assert parse_s3_event_notification(body) == []
+
+
+def test_parse_s3_event_invalid_key_raises() -> None:
+    body = json.dumps(
+        {
+            "Records": [
+                {
+                    "s3": {
+                        "bucket": {"name": "focus-shield-raw-logs"},
+                        "object": {"key": "other/file.txt"},
+                    }
+                }
+            ]
+        }
+    )
+    with pytest.raises(ValueError, match="canonical pattern"):
+        parse_s3_event_notification(body)

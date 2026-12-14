@@ -1,0 +1,21 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "focus-shield-generator"
+version = "0.1.0"
+description = "Deterministic Screen Time mock log generator for FocusShield"
+requires-python = ">=3.11"
+dependencies = [
+    "boto3>=1.35.0",
+    "focus-shield-contracts",
+    "pydantic-settings>=2.6.0",
+    "structlog>=24.4.0",
+]
+
+[project.scripts]
+focus-shield-generate = "focus_shield_generator.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/focus_shield_generator"]

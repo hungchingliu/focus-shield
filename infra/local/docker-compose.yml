@@ -1,0 +1,68 @@
+name: focus-shield-local
+
+services:
+  localstack:
+    image: localstack/localstack:3.8
+    container_name: focus-shield-localstack
+    ports:
+      - "4566:4566"
+    environment:
+      SERVICES: s3,sqs
+      AWS_DEFAULT_REGION: us-east-1
+      EAGER_SERVICE_LOADING: 1
+    volumes:
+      - ./localstack/init-aws.sh:/etc/localstack/init/ready.d/init-aws.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "awslocal sqs get-queue-url --queue-name focus-shield-ingest-queue >/dev/null 2>&1 && awslocal s3api head-bucket --bucket focus-shield-raw-logs >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8-alpine
+    container_name: focus-shield-clickhouse
+    ports:
+      - "8123:8123"
+      - "9000:9000"
+    environment:
+      CLICKHOUSE_DB: focus_shield
+      CLICKHOUSE_USER: focus_shield
+      CLICKHOUSE_PASSWORD: focus_shield
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    volumes:
+      - ./clickhouse/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "clickhouse-client --user focus_shield --password focus_shield --query 'SELECT 1' >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  etl-worker:
+    build:
+      context: ../..
+      dockerfile: services/etl-worker/Dockerfile
+    container_name: focus-shield-etl-worker
+    ports:
+      - "9101:9101"
+    environment:
+      AWS_REGION: us-east-1
+      AWS_ENDPOINT_URL: http://localstack:4566
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      S3_BUCKET: focus-shield-raw-logs
+      SQS_QUEUE_NAME: focus-shield-ingest-queue
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_PORT: 8123
+      CLICKHOUSE_USER: focus_shield
+      CLICKHOUSE_PASSWORD: focus_shield
+      CLICKHOUSE_DATABASE: focus_shield
+      ETL_METRICS_PORT: 9101
+      ETL_POLL_WAIT_SECONDS: 2
+    depends_on:
+      localstack:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+    restart: unless-stopped

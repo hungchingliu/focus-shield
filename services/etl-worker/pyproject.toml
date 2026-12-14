@@ -1,0 +1,23 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "focus-shield-etl-worker"
+version = "0.1.0"
+description = "Event-driven S3 -> SQS -> ClickHouse ETL worker for FocusShield"
+requires-python = ">=3.11"
+dependencies = [
+    "boto3>=1.35.0",
+    "clickhouse-connect>=0.8.0",
+    "focus-shield-contracts",
+    "prometheus-client>=0.21.0",
+    "pydantic-settings>=2.6.0",
+    "structlog>=24.4.0",
+]
+
+[project.scripts]
+focus-shield-etl-worker = "focus_shield_etl.worker:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/focus_shield_etl"]

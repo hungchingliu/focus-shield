@@ -1,0 +1,97 @@
+from __future__ import annotations
+
+import gzip
+from datetime import date
+
+from focus_shield.contracts import RawActivityEvent
+from focus_shield_generator.mock_data import (
+    GeneratorProfile,
+    build_jsonl_lines,
+    generate_events,
+)
+from focus_shield_generator.uploader import gzip_jsonl_lines, upload_batch_to_s3
+
+
+class _StubS3Client:
+    def __init__(self) -> None:
+        self.uploads: list[dict[str, object]] = []
+
+    def put_object(
+        self,
+        *,
+        Bucket: str,
+        Key: str,
+        Body: bytes,
+        ContentType: str,
+        ContentEncoding: str,
+    ) -> object:
+        self.uploads.append(
+            {
+                "Bucket": Bucket,
+                "Key": Key,
+                "Body": Body,
+                "ContentType": ContentType,
+                "ContentEncoding": ContentEncoding,
+            }
+        )
+        return {"ETag": "stub"}
+
+
+def test_generate_events_deterministic_with_seed() -> None:
+    d = date(2026, 12, 14)
+    first = generate_events(event_date=d, count=15, seed=99)
+    second = generate_events(event_date=d, count=15, seed=99)
+    assert len(first) == 15
+    assert first == second
+
+
+def test_generate_events_midnight_crossover_profile() -> None:
+    d = date(2026, 12, 14)
+    events = generate_events(
+        event_date=d,
+        count=5,
+        profile=GeneratorProfile.MIDNIGHT_CROSSOVER,
+        seed=42,
+    )
+    assert len(events) == 5
+    crossers = [e for e in events if e.started_at.date() != e.ended_at.date()]
+    assert len(crossers) == 1
+    assert crossers[0].duration_sec == 2400
+
+
+def test_build_jsonl_lines_poison_pill_includes_invalid_rows() -> None:
+    lines = build_jsonl_lines(
+        event_date=date(2026, 12, 14),
+        count=3,
+        profile=GeneratorProfile.POISON_PILL,
+        seed=7,
+    )
+    assert len(lines) == 5
+    valid_count = 0
+    for line in lines:
+        try:
+            RawActivityEvent.model_validate_json(line)
+            valid_count += 1
+        except Exception:
+            pass
+    assert valid_count == 3
+
+
+def test_upload_batch_to_s3_canonical_key_and_gzip() -> None:
+    lines = build_jsonl_lines(event_date=date(2026, 12, 14), count=4, seed=42)
+    payload = gzip_jsonl_lines(lines)
+    stub = _StubS3Client()
+
+    key = upload_batch_to_s3(
+        s3_client=stub,
+        bucket="focus-shield-raw-logs",
+        source="ios-screentime-mock",
+        event_date=date(2026, 12, 14),
+        batch_id="batch-test-01",
+        payload=payload,
+    )
+
+    assert key == "raw/ios-screentime-mock/dt=2026-12-14/batch-test-01.jsonl.gz"
+    assert len(stub.uploads) == 1
+    decompressed = gzip.decompress(payload).decode("utf-8").strip().splitlines()
+    assert len(decompressed) == 4

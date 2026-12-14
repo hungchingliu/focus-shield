@@ -2,20 +2,33 @@
 name = "focus-shield"
 version = "0.1.0"
 description = "FocusShield — Screen Time DataHub (AWS + ClickHouse + Airflow + PostgreSQL + FastAPI + React)"
-requires-python = ">=3.11"
-dependencies = []
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "focus-shield-contracts",
+    "focus-shield-etl-worker",
+    "focus-shield-generator",
+]
 
 [dependency-groups]
 dev = [
+    "boto3-stubs[s3,sqs]>=1.35.0",
     "mypy>=1.13.0",
     "pytest>=8.3.0",
     "pytest-asyncio>=0.24.0",
     "ruff>=0.8.0",
 ]
 
-# Workspace members are registered as each package is implemented (starting in M1):
-# [tool.uv.workspace]
-# members = ["libs/contracts", "services/generator", "services/etl-worker", "services/api"]
+[tool.uv.workspace]
+members = [
+    "libs/contracts",
+    "services/generator",
+    "services/etl-worker",
+]
+
+[tool.uv.sources]
+focus-shield-contracts = { workspace = true }
+focus-shield-generator = { workspace = true }
+focus-shield-etl-worker = { workspace = true }
 
 [tool.ruff]
 target-version = "py311"
@@ -24,6 +37,9 @@ src = ["libs", "services"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "T20"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["focus_shield", "focus_shield_generator", "focus_shield_etl"]
 
 [tool.ruff.lint.per-file-ignores]
 "**/tests/**" = ["T20"]
@@ -34,9 +50,19 @@ strict = true
 warn_unused_configs = true
 namespace_packages = true
 explicit_package_bases = true
+mypy_path = [
+    "libs/contracts",
+    "services/generator/src",
+    "services/etl-worker/src",
+]
 exclude = ["^infra/", "^services/web-ui/"]
+
+[[tool.mypy.overrides]]
+module = ["clickhouse_connect", "clickhouse_connect.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["libs", "services"]
 addopts = "-ra -q"

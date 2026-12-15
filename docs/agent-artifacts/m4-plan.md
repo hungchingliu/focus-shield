@@ -15,51 +15,50 @@ Specifically, M4 accomplishes five things:
 
 ```mermaid
 flowchart TB
-    subgraph GH["GitHub Actions (CI/CD)"]
-        CI["Lint + Test + TF Validate + Helm Lint"] --> GHCR["GHCR Multi-Arch Images<br/>(linux/amd64, linux/arm64)"]
+    subgraph GH["GitHub Actions CI/CD"]
+        CI["Lint, Test, TF Validate, Helm Lint"] --> GHCR["GHCR Multi-Arch Images (amd64 + arm64)"]
     end
 
-    subgraph AWS["AWS us-east-1 (Provisioned by Terraform)"]
-        S3["Managed S3 Bucket<br/>focus-shield-raw-logs-&lt;acct&gt;<br/>(7-day expiry)"]
-        SQS["Managed SQS Queue<br/>focus-shield-ingest-queue<br/>(60s timeout)"]
-        DLQ["Managed SQS DLQ<br/>focus-shield-ingest-dlq<br/>(maxReceiveCount=3)"]
-        Budget["AWS Budget ($5/mo Alert)"]
-        IAM["IAM Instance Profile<br/>(S3 + SQS + SSM)"]
+    subgraph AWS["AWS us-east-1 Managed Services"]
+        S3["S3 Bucket: focus-shield-raw-logs (7-day expiry)"]
+        SQS["SQS Queue: focus-shield-ingest-queue (60s timeout)"]
+        DLQ["SQS DLQ: focus-shield-ingest-dlq (maxReceiveCount=3)"]
+        IAM["IAM Instance Profile (S3, SQS, SSM)"]
+        Budget["AWS Budget (USD 5/mo Alert)"]
 
-        S3 -->|"ObjectCreated<br/>raw/*.jsonl.gz"| SQS
+        S3 -->|"ObjectCreated raw/*.jsonl.gz"| SQS
         SQS -.->|"After 3 failures"| DLQ
-
-        subgraph EC2["Single EC2 Graviton (t4g.large default) — k3s + Helm"]
-            Traefik["Traefik Ingress (:80)"]
-            WebUI["web-ui"]
-            API["api (:8000)"]
-            ETL["etl-worker (:9101)"]
-            Airflow["airflow (:8080)"]
-            CH[("ClickHouse StatefulSet")]
-            PG[("PostgreSQL 16 StatefulSet")]
-            Prom["Prometheus (:9090)"]
-            Graf["Grafana (:3000)"]
-
-            Traefik --> WebUI
-            Traefik --> API
-            Traefik --> Graf
-            WebUI --> API
-            API --> PG
-            API --> CH
-            Airflow --> CH
-            Airflow --> PG
-            ETL --> CH
-            Prom --> ETL
-            Prom --> API
-            Graf --> Prom
-        end
-
-        IAM -.->|"IMDSv2 (hop_limit=2)"| EC2
-        ETL -->|"Poll & Delete"| SQS
-        ETL -->|"GetObject"| S3
     end
 
-    GHCR -.->|"Pull arm64 images"| EC2
+    subgraph EC2["Single EC2 Graviton t4g.large (k3s + Helm)"]
+        Traefik["Traefik Ingress :80"]
+        WebUI["web-ui :80"]
+        API["api :8000"]
+        ETL["etl-worker :9101"]
+        Airflow["airflow :8080"]
+        CH[("ClickHouse StatefulSet")]
+        PG[("PostgreSQL 16 StatefulSet")]
+        Prom["Prometheus :9090"]
+        Graf["Grafana :3000"]
+
+        Traefik --> WebUI
+        Traefik --> API
+        Traefik --> Graf
+        WebUI --> API
+        API --> PG
+        API --> CH
+        Airflow --> CH
+        Airflow --> PG
+        ETL --> CH
+        Prom --> ETL
+        Prom --> API
+        Graf --> Prom
+    end
+
+    GHCR -.->|"Pull arm64 images"| ETL
+    IAM -.->|"IMDSv2 (hop_limit=2)"| ETL
+    ETL -->|"Poll and Delete"| SQS
+    ETL -->|"GetObject"| S3
 ```
 
 ---

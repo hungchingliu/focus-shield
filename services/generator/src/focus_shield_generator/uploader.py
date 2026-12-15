@@ -33,13 +33,7 @@ def gzip_jsonl_lines(lines: list[str]) -> bytes:
 
 
 def create_s3_client(settings: GeneratorSettings) -> S3ClientProtocol:
-    return boto3.client(
-        "s3",
-        region_name=settings.aws_region,
-        endpoint_url=settings.aws_endpoint_url,
-        aws_access_key_id=settings.aws_access_key_id,
-        aws_secret_access_key=settings.aws_secret_access_key,
-    )
+    return boto3.client("s3", **settings.boto3_client_kwargs())
 
 
 def upload_batch_to_s3(

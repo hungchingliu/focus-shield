@@ -1,0 +1,100 @@
+data "aws_vpc" "default" {
+  default = true
+}
+
+data "aws_subnets" "default" {
+  filter {
+    name   = "vpc-id"
+    values = [data.aws_vpc.default.id]
+  }
+}
+
+data "aws_ami" "ubuntu_arm64" {
+  most_recent = true
+  owners      = ["099720109947"] # Canonical
+
+  filter {
+    name   = "name"
+    values = ["ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-arm64-server-*"]
+  }
+
+  filter {
+    name   = "virtualization-type"
+    values = ["hvm"]
+  }
+}
+
+resource "aws_security_group" "k3s_node" {
+  name        = "focus-shield-k3s-sg"
+  description = "Security group for single-node FocusShield k3s Graviton demo host."
+  vpc_id      = data.aws_vpc.default.id
+
+  ingress {
+    description = "Traefik HTTP ingress (Web UI, FastAPI/Swagger, Grafana)"
+    from_port   = 80
+    to_port     = 80
+    protocol    = "tcp"
+    cidr_blocks = [var.admin_cidr]
+  }
+
+  dynamic "ingress" {
+    for_each = var.ssh_key_name != "" ? [1] : []
+    content {
+      description = "Optional SSH access when ssh_key_name is provided"
+      from_port   = 22
+      to_port     = 22
+      protocol    = "tcp"
+      cidr_blocks = [var.admin_cidr]
+    }
+  }
+
+  egress {
+    description = "Allow outbound traffic (AWS S3/SQS, GHCR pulls, package installs)"
+    from_port   = 0
+    to_port     = 0
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  egress {
+    description = "Allow outbound DNS/NTP UDP"
+    from_port   = 0
+    to_port     = 0
+    protocol    = "udp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+
+resource "aws_instance" "k3s_node" {
+  ami                         = data.aws_ami.ubuntu_arm64.id
+  instance_type               = var.instance_type
+  subnet_id                   = data.aws_subnets.default.ids[0]
+  vpc_security_group_ids      = [aws_security_group.k3s_node.id]
+  iam_instance_profile        = aws_iam_instance_profile.k3s_node.name
+  key_name                    = var.ssh_key_name != "" ? var.ssh_key_name : null
+  associate_public_ip_address = true
+
+  # hop_limit = 2 is required so k3s pods (1 network hop behind host) can authenticate via IMDSv2.
+  metadata_options {
+    http_endpoint               = "enabled"
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 2
+  }
+
+  root_block_device {
+    volume_type = "gp3"
+    volume_size = var.root_volume_size_gb
+    encrypted   = true
+  }
+
+  user_data = templatefile("${path.module}/templates/k3s_userdata.sh.tftpl", {
+    aws_region     = var.aws_region
+    s3_bucket      = aws_s3_bucket.raw_logs.id
+    sqs_queue_name = aws_sqs_queue.ingest_queue.name
+    sqs_dlq_name   = aws_sqs_queue.ingest_dlq.name
+  })
+
+  tags = {
+    Name = "focus-shield-k3s-node"
+  }
+}

@@ -1,0 +1,23 @@
+# Values override for ephemeral AWS us-east-1 single-node Graviton k3s demo.
+# Pass --set global.imageRegistry=ghcr.io/<owner> and --set aws.s3Bucket=<tf-output> on install.
+
+global:
+  imagePullPolicy: Always
+
+aws:
+  region: us-east-1
+  endpointUrl: ""
+
+persistence:
+  enabled: true
+  storageClassName: local-path
+  clickhouseSize: 5Gi
+  postgresSize: 5Gi
+
+ingress:
+  enabled: true
+  className: traefik
+  host: ""
+
+grafana:
+  anonymousEnabled: true

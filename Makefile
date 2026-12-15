@@ -1,6 +1,8 @@
-.PHONY: help sync lint format test ui-install ui-lint ui-build ui-dev up down logs verify-m1 verify-m2 verify-m3
+.PHONY: help sync lint format test ui-install ui-lint ui-build ui-dev up down logs verify-m1 verify-m2 verify-m3 tf-init tf-validate tf-plan aws-up aws-down helm-lint verify-m4
 
 COMPOSE_FILE := infra/local/docker-compose.yml
+TF_DIR       := infra/terraform
+HELM_CHART   := infra/helm/focus-shield
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -47,3 +49,27 @@ verify-m2: ## Run M2 OLAP + FastAPI + React E2E verification
 
 verify-m3: ## Run M3 5-source, DLQ chaos, and Prometheus/Grafana verification
 	scripts/verify_m3_resilience.sh
+
+tf-init: ## Initialize Terraform providers (local backend)
+	terraform -chdir=$(TF_DIR) init
+
+tf-validate: ## Format-check and validate Terraform IaC
+	terraform -chdir=$(TF_DIR) fmt -check -recursive
+	terraform -chdir=$(TF_DIR) validate
+
+tf-plan: ## Preview AWS Terraform changes
+	terraform -chdir=$(TF_DIR) plan
+
+aws-up: ## Provision AWS us-east-1 demo stack (S3, SQS/DLQ, IAM, EC2 k3s, $5 budget)
+	terraform -chdir=$(TF_DIR) init
+	terraform -chdir=$(TF_DIR) apply
+
+aws-down: ## Destroy all AWS demo resources (returns spend to $0/mo)
+	terraform -chdir=$(TF_DIR) destroy
+
+helm-lint: ## Lint and template-check the FocusShield Helm chart
+	helm lint $(HELM_CHART)
+	helm lint $(HELM_CHART) -f $(HELM_CHART)/values-aws-demo.yaml --set generatorJob.enabled=true
+
+verify-m4: ## Validate Terraform, Helm chart, CI workflow, and chart asset parity
+	scripts/verify_m4_iac.sh

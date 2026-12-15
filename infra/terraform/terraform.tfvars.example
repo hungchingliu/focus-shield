@@ -1,0 +1,28 @@
+# Copy to terraform.tfvars (gitignored) and customize before running `make aws-up`.
+
+aws_region  = "us-east-1"
+environment = "demo"
+
+# Leave empty to auto-generate globally unique `focus-shield-raw-logs-<aws-account-id>`.
+s3_bucket_name = ""
+
+# Recommended: t4g.large (8 GiB RAM, ~$0.067/hr) for zero OOM risk with Airflow + ClickHouse.
+# Ultra-budget option: t4g.medium (4 GiB RAM, ~$0.034/hr).
+instance_type = "t4g.large"
+
+# Restrict HTTP access to your own public IP (find via `curl -s https://checkip.amazonaws.com`).
+admin_cidr = "YOUR_PUBLIC_IP/32"
+
+# Optional SSH key pair name. Leave empty to connect via AWS SSM Session Manager (no port 22).
+ssh_key_name = ""
+
+# Monthly AWS Budgets alert threshold (USD) and email recipient.
+budget_limit_usd   = 5
+budget_alert_email = "you@example.com"
+
+# Your GitHub username/org hosting ghcr.io/<owner>/focus-shield-* images.
+ghcr_owner = "your-github-username"
+
+# Optional: enable keyless GitHub Actions OIDC role.
+enable_github_oidc = false
+github_repo        = "your-github-username/focus-shield"

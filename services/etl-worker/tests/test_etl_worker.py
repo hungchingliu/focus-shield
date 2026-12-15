@@ -17,6 +17,7 @@ from focus_shield.contracts import (
     build_raw_s3_key,
 )
 from focus_shield_etl.clickhouse_sink import event_to_clickhouse_row
+from focus_shield_etl.config import EtlWorkerSettings
 from focus_shield_etl.logging import configure_logging
 from focus_shield_etl.metrics import ETL_RECORDS_TOTAL, SQS_DLQ_MESSAGES, SQS_QUEUE_MESSAGES
 from focus_shield_etl.processor import BatchProcessor
@@ -241,4 +242,22 @@ def test_extract_source_from_sqs_body_and_queue_depth_metrics() -> None:
     assert (main_depth, dlq_depth) == (5, 2)
     assert SQS_QUEUE_MESSAGES.labels(queue_name="focus-shield-ingest-queue")._value.get() == 5.0
     assert SQS_DLQ_MESSAGES.labels(queue_name="focus-shield-ingest-dlq")._value.get() == 2.0
+
+
+def test_etl_settings_boto3_kwargs_localstack_vs_aws_iam() -> None:
+    local_cfg = EtlWorkerSettings(aws_endpoint_url="http://localstack:4566")
+    assert local_cfg.boto3_client_kwargs() == {
+        "region_name": "us-east-1",
+        "endpoint_url": "http://localstack:4566",
+        "aws_access_key_id": "test",
+        "aws_secret_access_key": "test",
+    }
+
+    aws_iam_cfg = EtlWorkerSettings(
+        aws_endpoint_url="",
+        aws_access_key_id="",
+        aws_secret_access_key="",
+    )
+    assert aws_iam_cfg.aws_endpoint_url is None
+    assert aws_iam_cfg.boto3_client_kwargs() == {"region_name": "us-east-1"}
 

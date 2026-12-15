@@ -1,0 +1,41 @@
+{{- if .Values.generatorJob.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: focus-shield-seed-{{ .Release.Revision }}
+  labels:
+    {{- include "focus-shield.componentLabels" (dict "root" . "component" "generator") | nindent 4 }}
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        {{- include "focus-shield.componentLabels" (dict "root" . "component" "generator") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: generator
+          image: {{ printf "%s/%s:%s" .Values.global.imageRegistry .Values.generatorJob.imageName .Values.global.imageTag }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          args:
+            - "--source"
+            - {{ .Values.generatorJob.source | quote }}
+            - "--count"
+            - {{ .Values.generatorJob.count | quote }}
+            - "--profile"
+            - {{ .Values.generatorJob.profile | quote }}
+            - "--seed"
+            - {{ .Values.generatorJob.seed | quote }}
+            {{- if .Values.generatorJob.eventDate }}
+            - "--date"
+            - {{ .Values.generatorJob.eventDate | quote }}
+            {{- end }}
+          env:
+            - name: AWS_REGION
+              value: {{ .Values.aws.region | quote }}
+            - name: AWS_ENDPOINT_URL
+              value: {{ .Values.aws.endpointUrl | quote }}
+            - name: S3_BUCKET
+              value: {{ .Values.aws.s3Bucket | quote }}
+{{- end }}

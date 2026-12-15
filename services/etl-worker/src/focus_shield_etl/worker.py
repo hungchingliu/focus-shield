@@ -115,20 +115,9 @@ def run_worker(settings: EtlWorkerSettings | None = None) -> int:
     start_http_server(cfg.etl_metrics_port)
     logger.info("metrics_server_started", port=cfg.etl_metrics_port)
 
-    s3_client = boto3.client(
-        "s3",
-        region_name=cfg.aws_region,
-        endpoint_url=cfg.aws_endpoint_url,
-        aws_access_key_id=cfg.aws_access_key_id,
-        aws_secret_access_key=cfg.aws_secret_access_key,
-    )
-    sqs_client = boto3.client(
-        "sqs",
-        region_name=cfg.aws_region,
-        endpoint_url=cfg.aws_endpoint_url,
-        aws_access_key_id=cfg.aws_access_key_id,
-        aws_secret_access_key=cfg.aws_secret_access_key,
-    )
+    aws_kwargs = cfg.boto3_client_kwargs()
+    s3_client = boto3.client("s3", **aws_kwargs)
+    sqs_client = boto3.client("sqs", **aws_kwargs)
 
     sink = _wait_for_clickhouse(cfg, logger, stop_event)
     queue_url = _wait_for_queue_url(sqs_client, cfg.sqs_queue_name, logger, stop_event)

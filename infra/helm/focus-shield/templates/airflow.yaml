@@ -1,0 +1,129 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: focus-shield-airflow
+  labels:
+    {{- include "focus-shield.componentLabels" (dict "root" . "component" "airflow") | nindent 4 }}
+spec:
+  selector:
+    {{- include "focus-shield.selectorLabels" (dict "root" . "component" "airflow") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: focus-shield-airflow
+  labels:
+    {{- include "focus-shield.componentLabels" (dict "root" . "component" "airflow") | nindent 4 }}
+spec:
+  replicas: {{ .Values.airflow.replicas }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "focus-shield.selectorLabels" (dict "root" . "component" "airflow") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "focus-shield.componentLabels" (dict "root" . "component" "airflow") | nindent 8 }}
+    spec:
+      initContainers:
+        - name: wait-for-datastores
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - |
+              until nc -z focus-shield-postgres 5432 && nc -z focus-shield-clickhouse 8123; do
+                echo "Waiting for PostgreSQL and ClickHouse..."
+                sleep 3
+              done
+      containers:
+        - name: airflow
+          image: {{ printf "%s/%s:%s" .Values.global.imageRegistry .Values.airflow.imageName .Values.global.imageTag }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          ports:
+            - containerPort: 8080
+              name: http
+          env:
+            - name: AIRFLOW__CORE__EXECUTOR
+              value: LocalExecutor
+            - name: AIRFLOW__CORE__LOAD_EXAMPLES
+              value: "false"
+            - name: AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION
+              value: "false"
+            - name: AIRFLOW__DATABASE__SQL_ALCHEMY_CONN
+              valueFrom:
+                secretKeyRef:
+                  name: focus-shield-credentials
+                  key: AIRFLOW__DATABASE__SQL_ALCHEMY_CONN
+            - name: AIRFLOW__WEBSERVER__SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: focus-shield-credentials
+                  key: AIRFLOW__WEBSERVER__SECRET_KEY
+            - name: AIRFLOW_ADMIN_USER
+              valueFrom:
+                secretKeyRef:
+                  name: focus-shield-credentials
+                  key: AIRFLOW_ADMIN_USER
+            - name: AIRFLOW_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: focus-shield-credentials
+                  key: AIRFLOW_ADMIN_PASSWORD
+            - name: CLICKHOUSE_HOST
+              value: focus-shield-clickhouse
+            - name: CLICKHOUSE_PORT
+              value: "8123"
+            - name: CLICKHOUSE_USER
+              valueFrom:
+                secretKeyRef:
+                  name: focus-shield-credentials
+                  key: CLICKHOUSE_USER
+            - name: CLICKHOUSE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: focus-shield-credentials
+                  key: CLICKHOUSE_PASSWORD
+            - name: CLICKHOUSE_DATABASE
+              valueFrom:
+                secretKeyRef:
+                  name: focus-shield-credentials
+                  key: CLICKHOUSE_DATABASE
+            - name: POSTGRES_HOST
+              value: focus-shield-postgres
+            - name: POSTGRES_PORT
+              value: "5432"
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: focus-shield-credentials
+                  key: POSTGRES_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: focus-shield-credentials
+                  key: POSTGRES_PASSWORD
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef:
+                  name: focus-shield-credentials
+                  key: POSTGRES_DB
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 60
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.airflow.resources | nindent 12 }}

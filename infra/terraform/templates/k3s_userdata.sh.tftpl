@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -y
+apt-get install -y curl ca-certificates git jq
+
+# Install single-node k3s (includes Traefik ingress controller and local-path storage).
+curl -sfL https://get.k3s.io | INSTALL_K3S_EXEC="server --write-kubeconfig-mode 644" sh -
+
+# Install Helm v3.
+curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+
+# Make kubeconfig available for ubuntu and root shells (including SSM sessions).
+mkdir -p /root/.kube /home/ubuntu/.kube /etc/focus-shield
+cp /etc/rancher/k3s/k3s.yaml /root/.kube/config
+cp /etc/rancher/k3s/k3s.yaml /home/ubuntu/.kube/config
+chown -R ubuntu:ubuntu /home/ubuntu/.kube
+
+cat <<'ENVFILE' >/etc/focus-shield/aws-env.sh
+export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+export AWS_REGION="${aws_region}"
+export S3_BUCKET="${s3_bucket}"
+export SQS_QUEUE_NAME="${sqs_queue_name}"
+export SQS_DLQ_NAME="${sqs_dlq_name}"
+ENVFILE
+chmod 644 /etc/focus-shield/aws-env.sh
+
+# Pre-create the FocusShield Kubernetes namespace once k3s API is ready.
+for _ in $(seq 1 30); do
+  if /usr/local/bin/kubectl get nodes >/dev/null 2>&1; then
+    /usr/local/bin/kubectl create namespace focus-shield --dry-run=client -o yaml | /usr/local/bin/kubectl apply -f -
+    break
+  fi
+  sleep 2
+done

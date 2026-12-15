@@ -1,0 +1,136 @@
+global:
+  imageRegistry: ghcr.io/your-github-username
+  imageTag: latest
+  imagePullPolicy: IfNotPresent
+
+aws:
+  region: us-east-1
+  # Leave empty on AWS EC2/k3s to use IAM Instance Profile (IMDSv2).
+  # Set to http://<localstack>:4566 only for local emulation.
+  endpointUrl: ""
+  s3Bucket: focus-shield-raw-logs
+  sqsQueueName: focus-shield-ingest-queue
+  sqsDlqName: focus-shield-ingest-dlq
+  sqsMaxReceiveCount: 3
+
+secrets:
+  clickhouseUser: focus_shield
+  clickhousePassword: focus_shield_demo_change_me
+  clickhouseDatabase: focus_shield
+  postgresUser: focus_shield
+  postgresPassword: focus_shield_demo_change_me
+  postgresDatabase: focus_shield
+  airflowAdminUser: admin
+  airflowAdminPassword: admin_demo_change_me
+  airflowSecretKey: focus-shield-k3s-demo-secret-change-me
+  grafanaAdminUser: admin
+  grafanaAdminPassword: admin_demo_change_me
+
+persistence:
+  enabled: true
+  storageClassName: local-path
+  clickhouseSize: 5Gi
+  postgresSize: 5Gi
+
+clickhouse:
+  image: clickhouse/clickhouse-server:24.8-alpine
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: 1000m
+      memory: 2Gi
+
+postgres:
+  image: postgres:16-alpine
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+etlWorker:
+  replicas: 1
+  imageName: focus-shield-etl-worker
+  pollWaitSeconds: 20
+  queueMetricsIntervalSeconds: 15
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 384Mi
+
+airflow:
+  replicas: 1
+  imageName: focus-shield-airflow
+  resources:
+    requests:
+      cpu: 300m
+      memory: 1Gi
+    limits:
+      cpu: 1000m
+      memory: 2560Mi
+
+api:
+  replicas: 1
+  imageName: focus-shield-api
+  corsOrigins: "*"
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 384Mi
+
+webUi:
+  replicas: 1
+  imageName: focus-shield-web-ui
+  resources:
+    requests:
+      cpu: 50m
+      memory: 32Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+
+prometheus:
+  image: prom/prometheus:v2.55.1
+  retention: 2d
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 300m
+      memory: 384Mi
+
+grafana:
+  image: grafana/grafana:11.3.0
+  anonymousEnabled: true
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 300m
+      memory: 384Mi
+
+ingress:
+  enabled: true
+  className: traefik
+  host: ""
+
+generatorJob:
+  enabled: false
+  imageName: focus-shield-generator
+  source: all
+  count: 25
+  profile: normal
+  seed: 42
+  eventDate: ""

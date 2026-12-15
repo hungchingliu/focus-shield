@@ -1,0 +1,187 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: focus-shield-clickhouse-init
+  labels:
+    {{- include "focus-shield.labels" . | nindent 4 }}
+data:
+  01-init.sql: |
+    CREATE DATABASE IF NOT EXISTS focus_shield;
+
+    CREATE TABLE IF NOT EXISTS focus_shield.raw_activity_events (
+        event_date    Date,
+        event_id      UUID,
+        batch_id      String,
+        source        LowCardinality(String),
+        device_id     LowCardinality(String),
+        device_name   String,
+        app_name      LowCardinality(String),
+        title         String,
+        category      LowCardinality(String),
+        started_at    DateTime64(3, 'UTC'),
+        ended_at      DateTime64(3, 'UTC'),
+        duration_sec  UInt32,
+        metadata_json String,
+        ingested_at   DateTime64(3, 'UTC') DEFAULT now64(3)
+    )
+    ENGINE = ReplacingMergeTree(ingested_at)
+    PARTITION BY toYYYYMM(event_date)
+    ORDER BY (event_date, source, device_id, event_id);
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: focus-shield-postgres-init
+  labels:
+    {{- include "focus-shield.labels" . | nindent 4 }}
+data:
+  01-create-airflow-db.sql: |
+    CREATE DATABASE airflow;
+  02-init-focus-shield.sql: |
+    CREATE TABLE IF NOT EXISTS daily_device_summary (
+        metric_date         DATE NOT NULL,
+        device_id           TEXT NOT NULL,
+        device_name         TEXT NOT NULL,
+        total_duration_sec  BIGINT NOT NULL CHECK (total_duration_sec >= 0),
+        session_count       INTEGER NOT NULL CHECK (session_count >= 0),
+        unique_apps_count   INTEGER NOT NULL CHECK (unique_apps_count >= 0),
+        top_category        TEXT NOT NULL,
+        top_app             TEXT NOT NULL,
+        updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (metric_date, device_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS daily_category_summary (
+        metric_date         DATE NOT NULL,
+        device_id           TEXT NOT NULL,
+        category            TEXT NOT NULL,
+        total_duration_sec  BIGINT NOT NULL CHECK (total_duration_sec >= 0),
+        session_count       INTEGER NOT NULL CHECK (session_count >= 0),
+        updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (metric_date, device_id, category)
+    );
+
+    CREATE TABLE IF NOT EXISTS daily_app_summary (
+        metric_date         DATE NOT NULL,
+        device_id           TEXT NOT NULL,
+        device_name         TEXT NOT NULL,
+        source              TEXT NOT NULL,
+        app_name            TEXT NOT NULL,
+        category            TEXT NOT NULL,
+        total_duration_sec  BIGINT NOT NULL CHECK (total_duration_sec >= 0),
+        session_count       INTEGER NOT NULL CHECK (session_count >= 0),
+        avg_session_sec     INTEGER NOT NULL CHECK (avg_session_sec >= 0),
+        peak_hour_utc       SMALLINT NOT NULL CHECK (peak_hour_utc BETWEEN 0 AND 23),
+        sample_title        TEXT NOT NULL DEFAULT '',
+        updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (metric_date, device_id, source, app_name)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_daily_app_summary_date_cat
+        ON daily_app_summary (metric_date, category);
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: focus-shield-web-ui-nginx
+  labels:
+    {{- include "focus-shield.labels" . | nindent 4 }}
+data:
+  default.conf: |
+    server {
+        listen 80;
+        server_name _;
+
+        root /usr/share/nginx/html;
+        index index.html;
+
+        location /v1/ {
+            proxy_pass http://focus-shield-api:8000;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        }
+
+        location ~ ^/(health|ready|docs|redoc|openapi\.json)$ {
+            proxy_pass http://focus-shield-api:8000;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+        }
+
+        location / {
+            try_files $uri $uri/ /index.html;
+        }
+    }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: focus-shield-prometheus-config
+  labels:
+    {{- include "focus-shield.labels" . | nindent 4 }}
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 15s
+      evaluation_interval: 15s
+
+    rule_files:
+      - /etc/prometheus/alert_rules.yml
+
+    scrape_configs:
+      - job_name: prometheus
+        static_configs:
+          - targets: ["localhost:9090"]
+
+      - job_name: focus-shield-etl-worker
+        metrics_path: /metrics
+        static_configs:
+          - targets: ["focus-shield-etl-worker:9101"]
+
+      - job_name: focus-shield-api
+        metrics_path: /metrics
+        static_configs:
+          - targets: ["focus-shield-api:8000"]
+  alert_rules.yml: |
+{{ .Files.Get "files/alert_rules.yml" | indent 4 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: focus-shield-grafana-provisioning
+  labels:
+    {{- include "focus-shield.labels" . | nindent 4 }}
+data:
+  datasource-prometheus.yml: |
+    apiVersion: 1
+    datasources:
+      - name: Prometheus
+        type: prometheus
+        uid: focus-shield-prom
+        access: proxy
+        url: http://focus-shield-prometheus:9090
+        isDefault: true
+        editable: false
+  dashboards-provider.yml: |
+    apiVersion: 1
+    providers:
+      - name: FocusShield
+        orgId: 1
+        folder: FocusShield
+        type: file
+        disableDeletion: false
+        updateIntervalSeconds: 30
+        allowUiUpdates: true
+        options:
+          path: /var/lib/grafana/dashboards
+          foldersFromFilesStructure: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: focus-shield-grafana-dashboard
+  labels:
+    {{- include "focus-shield.labels" . | nindent 4 }}
+data:
+  focus-shield-ops.json: |
+{{ .Files.Get "files/focus-shield-ops.json" | indent 4 }}

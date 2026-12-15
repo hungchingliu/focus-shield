@@ -1,0 +1,173 @@
+# FocusShield — AWS Cost-Controlled Operations Runbook
+
+This runbook documents how to spin up the full **FocusShield Screen Time DataHub** on **AWS (`us-east-1`)** using **Terraform** + **Helm on single-node `k3s`** for live demos or interviews, and how to tear it down cleanly to **\$0/month** afterward.
+
+---
+
+## 1. Cost Model & Instance Sizing
+
+| Mode | AWS Components Running | Est. Hourly Cost | 2-Hour Demo Cost | Idle / Post-Teardown |
+| :--- | :--- | ---: | ---: | ---: |
+| **Local Dev** (`make up`) | Docker Compose + LocalStack (9 containers) | \$0.000 / hr | \$0.00 | \$0.00 / mo |
+| **AWS Demo (Default: `t4g.large`)** | 1× EC2 Graviton `t4g.large` (2 vCPU / 8 GiB) + 30 GiB `gp3` + S3 (7-day expiry) + SQS/DLQ | ~\$0.071 / hr | **~\$0.14** | **\$0.00 / mo** after `make aws-down` |
+| **AWS Ultra-Budget (`t4g.medium`)** | 1× EC2 Graviton `t4g.medium` (2 vCPU / 4 GiB) + 30 GiB `gp3` + S3 + SQS/DLQ | ~\$0.037 / hr | **~\$0.07** | **\$0.00 / mo** after `make aws-down` |
+
+### Why `t4g.large` Is the Default (Measured Container RSS)
+Measured via `docker stats` on the FocusShield stack (excluding LocalStack, which is replaced by managed AWS S3/SQS):
+- `focus-shield-airflow`: ~1.29 GiB idle (+400–600 MiB during DAG runs)
+- `focus-shield-clickhouse`: ~0.90 GiB idle (+300–500 MiB during `FINAL` rollups)
+- `postgres` + `grafana` + `api` + `prometheus` + `etl-worker` + `web-ui`: ~0.36 GiB combined
+- Ubuntu OS + `k3s` + Traefik + CoreDNS: ~0.85 GiB
+- **Total**: ~3.40 GiB idle / ~4.5 GiB under Airflow DAG load. `t4g.large` (8 GiB) prevents `OOMKilled` pods mid-demo for only ~\$0.06 more per 2-hour session.
+
+### Built-in Cost Guardrails
+1. **AWS Budgets (`\$5/month`)**: Terraform provisions `focus-shield-monthly-budget` alerting at **80% actual** and **100% forecasted** spend.
+2. **S3 7-Day Lifecycle Expiry**: `raw/` objects expire automatically after 7 days; incomplete multipart uploads abort after 1 day.
+3. **Zero NAT Gateway & Zero EKS Control Plane**: Uses the default VPC public subnet + single-node `k3s` (avoids ~\$32/mo NAT Gateway and ~\$73/mo EKS control plane fees).
+4. **One-Command Teardown (`make aws-down`)**: S3 bucket has `force_destroy = true`, so `terraform destroy` deletes all demo logs, queues, IAM roles, EC2, and EBS volumes in one step.
+
+---
+
+## 2. Prerequisites (One-Time Setup)
+
+1. **AWS Account & CLI**:
+   - Install [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) and the [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html).
+   - Configure credentials (`aws configure` or `aws sso login`) with permissions to manage S3, SQS, IAM, EC2, VPC Security Groups, and AWS Budgets in `us-east-1`.
+2. **Terraform >= 1.6**:
+   - `brew install terraform` (verified with `terraform v1.14.0`).
+3. **Container Images in GHCR**:
+   - Push `main` to GitHub so `.github/workflows/ci.yml` publishes multi-arch (`linux/amd64,linux/arm64`) images to `ghcr.io/<your-github-username>/focus-shield-*`.
+   - Ensure the 5 packages (`focus-shield-etl-worker`, `focus-shield-api`, `focus-shield-airflow`, `focus-shield-web-ui`, `focus-shield-generator`) are set to **Public** in GitHub Packages (or add an `imagePullSecrets` token if keeping them private).
+
+---
+
+## 3. Bring-Up Procedure (`make aws-up`)
+
+### Step 1: Configure `terraform.tfvars`
+```bash
+cp infra/terraform/terraform.tfvars.example infra/terraform/terraform.tfvars
+```
+Edit `infra/terraform/terraform.tfvars` (gitignored):
+- Set `admin_cidr = "<YOUR_PUBLIC_IP>/32"` (find yours via `curl -s https://checkip.amazonaws.com`).
+- Set `budget_alert_email = "you@example.com"`.
+- Set `ghcr_owner = "<your-github-username>"`.
+
+### Step 2: Provision AWS Infrastructure
+```bash
+make aws-up
+```
+This runs `terraform init` + `terraform apply`, creating:
+- S3 bucket `focus-shield-raw-logs-<aws-account-id>` (encrypted, private, 7-day lifecycle, S3→SQS notification)
+- SQS main queue `focus-shield-ingest-queue` (`60s` visibility timeout, `maxReceiveCount = 3`) + `focus-shield-ingest-dlq`
+- EC2 IAM Instance Profile (`focus-shield-k3s-node-profile`) with least-privilege S3/SQS + SSM permissions
+- EC2 Graviton `t4g.large` instance with `k3s` + `helm` auto-installed via cloud-init (takes ~2 minutes after EC2 boot)
+- Monthly \$5 AWS Budget alert
+
+Capture the Terraform outputs:
+```bash
+terraform -chdir=infra/terraform output
+```
+
+### Step 3: Connect via AWS SSM & Deploy the Helm Chart
+Open a shell on the EC2 `k3s` host (no SSH key or open port 22 needed):
+```bash
+# Copy exact command from `terraform -chdir=infra/terraform output -raw ssm_connect_command`
+aws ssm start-session --region us-east-1 --target <EC2_INSTANCE_ID>
+```
+
+Inside the EC2 session:
+```bash
+sudo -i
+source /etc/focus-shield/aws-env.sh
+
+# Verify k3s node is Ready (~2 min after first boot)
+kubectl get nodes
+
+# Clone the repository (or copy infra/helm/focus-shield)
+git clone https://github.com/<your-github-username>/focus-shield.git /opt/focus-shield
+cd /opt/focus-shield
+
+# Deploy all 8 services using the Helm chart (uses EC2 IAM IMDSv2 — zero static AWS keys!)
+helm upgrade --install focus-shield infra/helm/focus-shield \
+  -n focus-shield --create-namespace \
+  -f infra/helm/focus-shield/values-aws-demo.yaml \
+  --set global.imageRegistry=ghcr.io/<your-github-username> \
+  --set aws.region="$AWS_REGION" \
+  --set aws.s3Bucket="$S3_BUCKET" \
+  --set aws.sqsQueueName="$SQS_QUEUE_NAME" \
+  --set aws.sqsDlqName="$SQS_DLQ_NAME"
+
+# Watch pods come up
+kubectl -n focus-shield get pods -w
+```
+
+### Step 4: Seed All 5 Mock Sources into Real AWS S3 & Trigger Airflow Rollup
+Once all pods show `Running` / `1/1 Ready`:
+```bash
+# 1. Run the in-cluster generator Job (writes 5 .jsonl.gz batches to real AWS S3 → triggers SQS → ETL → ClickHouse)
+helm upgrade --install focus-shield infra/helm/focus-shield \
+  -n focus-shield \
+  -f infra/helm/focus-shield/values-aws-demo.yaml \
+  --set global.imageRegistry=ghcr.io/<your-github-username> \
+  --set aws.region="$AWS_REGION" \
+  --set aws.s3Bucket="$S3_BUCKET" \
+  --set generatorJob.enabled=true
+
+kubectl -n focus-shield wait --for=condition=complete job/focus-shield-seed-2 --timeout=120s
+kubectl -n focus-shield logs job/focus-shield-seed-2
+
+# 2. Verify ETL Worker consumed all 5 SQS notifications into ClickHouse
+kubectl -n focus-shield logs deployment/focus-shield-etl-worker --tail=30
+
+# 3. Trigger Airflow daily OLAP rollup DAG for today's UTC date
+TODAY_UTC=$(date -u +%Y-%m-%d)
+kubectl -n focus-shield exec deployment/focus-shield-airflow -- \
+  airflow dags trigger daily_screentime_rollup --logical-date "${TODAY_UTC}T00:15:00Z"
+```
+
+### Step 5: Open the Live Demo URLs
+Using `EC2_PUBLIC_IP` from `terraform output`:
+- **React Screen Time Dashboard**: `http://<EC2_PUBLIC_IP>/`
+- **FastAPI OpenAPI / Swagger UI**: `http://<EC2_PUBLIC_IP>/docs`
+- **Grafana Operations Dashboard**: `http://<EC2_PUBLIC_IP>/grafana`
+- **Airflow Web UI** (via SSM port-forward for security — not publicly exposed):
+  ```bash
+  # On the EC2 host or via SSM port-forwarding session:
+  kubectl -n focus-shield port-forward svc/focus-shield-airflow 8080:8080
+  ```
+
+---
+
+## 4. Teardown Procedure (`make aws-down`)
+
+Always tear down after your demo so idle AWS spend returns to **\$0.00/month**:
+
+```bash
+make aws-down
+```
+
+### Verify Zero Remaining Billable Resources
+```bash
+# Confirm EC2 instance is terminated
+aws ec2 describe-instances --region us-east-1 \
+  --filters "Name=tag:Project,Values=focus-shield" "Name=instance-state-name,Values=pending,running,stopping,stopped" \
+  --query "Reservations[].Instances[].InstanceId"
+
+# Confirm S3 bucket is removed
+aws s3 ls | grep focus-shield || echo "No focus-shield S3 buckets remaining"
+
+# Confirm SQS queues are removed
+aws sqs list-queues --region us-east-1 --queue-name-prefix focus-shield || echo "No focus-shield SQS queues remaining"
+```
+
+---
+
+## 5. Troubleshooting
+
+| Symptom | Likely Cause | Fix |
+| :--- | :--- | :--- |
+| `etl-worker` logs `NoCredentialsError` in `k3s` | EC2 IMDSv2 hop limit too low | Terraform sets `http_put_response_hop_limit = 2` in `compute_k3s.tf`; verify via `aws ec2 describe-instances`. |
+| `ImagePullBackOff` on `ghcr.io/*` pods | GHCR packages are private or `ghcr_owner` mismatch | Mark packages public in GitHub Packages or verify lowercase `global.imageRegistry=ghcr.io/<owner>`. |
+| `airflow` or `clickhouse` pod `OOMKilled` | Running on `t4g.medium` (4 GiB) during DAG bursts | Switch `instance_type = "t4g.large"` in `terraform.tfvars` and re-run `make aws-up`. |
+| `BucketAlreadyExists` during `terraform apply` | Explicit `s3_bucket_name` collides globally | Leave `s3_bucket_name = ""` in `terraform.tfvars` to auto-append your AWS account ID. |
+| Messages piling up in `focus-shield-ingest-dlq` | Corrupt gzip or ClickHouse unavailable > 3 retries | Inspect `kubectl -n focus-shield logs deployment/focus-shield-etl-worker` and check Grafana's `SQS DLQ Depth` panel. |

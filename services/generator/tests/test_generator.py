@@ -5,6 +5,7 @@ from datetime import date
 
 from focus_shield.contracts import RawActivityEvent, RawPingEvent, parse_raw_record_json
 from focus_shield_generator.cli import main as cli_main
+from focus_shield_generator.config import GeneratorSettings
 from focus_shield_generator.mock_data import (
     ALL_SOURCES,
     GeneratorProfile,
@@ -122,4 +123,22 @@ def test_all_five_sources_generate_valid_records() -> None:
 def test_cli_source_all_dry_run_exits_zero() -> None:
     rc = cli_main(["--date", "2026-12-15", "--count", "3", "--source", "all", "--dry-run"])
     assert rc == 0
+
+
+def test_generator_settings_boto3_kwargs_localstack_vs_aws_iam() -> None:
+    local_cfg = GeneratorSettings(aws_endpoint_url="http://localhost:4566")
+    assert local_cfg.boto3_client_kwargs() == {
+        "region_name": "us-east-1",
+        "endpoint_url": "http://localhost:4566",
+        "aws_access_key_id": "test",
+        "aws_secret_access_key": "test",
+    }
+
+    aws_iam_cfg = GeneratorSettings(
+        aws_endpoint_url="",
+        aws_access_key_id="",
+        aws_secret_access_key="",
+    )
+    assert aws_iam_cfg.aws_endpoint_url is None
+    assert aws_iam_cfg.boto3_client_kwargs() == {"region_name": "us-east-1"}
 

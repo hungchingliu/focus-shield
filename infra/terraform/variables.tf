@@ -1,7 +1,7 @@
 variable "aws_region" {
-  description = "AWS region for FocusShield resources (us-east-1 has the lowest Graviton & S3 pricing)."
+  description = "AWS region for FocusShield resources (ap-southeast-2 default for APAC Free Plan SCP; us-east-1 for lowest Paid Plan pricing)."
   type        = string
-  default     = "us-east-1"
+  default     = "ap-southeast-2"
 }
 
 variable "environment" {

@@ -4,14 +4,16 @@ This runbook documents how to spin up the full **FocusShield Screen Time DataHub
 
 ---
 
-## 1. Cost Model & Instance Sizing
+## 1. Cost Model & Instance Sizing (`ap-southeast-2` Sydney / `us-east-1`)
 
-| Mode | AWS Components Running | Est. Hourly Cost | 2-Hour Demo Cost | Idle / Post-Teardown |
-| :--- | :--- | ---: | ---: | ---: |
-| **Local Dev** (`make up`) | Docker Compose + LocalStack (9 containers) | \$0.000 / hr | \$0.00 | \$0.00 / mo |
-| **AWS Free Plan (`m7i-flex.large`)** | 1× EC2 `m7i-flex.large` (`amd64`, 2 vCPU / 8 GiB) + 30 GiB `gp3` + S3 + SQS/DLQ | Free Plan credits | **\$0.00 out-of-pocket** | **\$0.00 / mo** after `make aws-down` |
-| **AWS Demo (Paid: `t4g.large`)** | 1× EC2 Graviton `t4g.large` (`arm64`, 2 vCPU / 8 GiB) + 30 GiB `gp3` + S3 (7-day expiry) + SQS/DLQ | ~\$0.071 / hr | **~\$0.14** | **\$0.00 / mo** after `make aws-down` |
-| **AWS Ultra-Budget (`t4g.medium`)** | 1× EC2 Graviton `t4g.medium` (`arm64`, 2 vCPU / 4 GiB) + 30 GiB `gp3` + S3 + SQS/DLQ | ~\$0.037 / hr | **~\$0.07** | **\$0.00 / mo** after `make aws-down` |
+| Mode | AWS Components Running | `ap-southeast-2` Rate | `us-east-1` Rate | 2-Hour Demo (`ap-southeast-2`) | Idle / Post-Teardown |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| **Local Dev** (`make up`) | Docker Compose + LocalStack (9 containers) | \$0.000 / hr | \$0.000 / hr | \$0.00 | \$0.00 / mo |
+| **AWS Free Plan (`m7i-flex.large`)** | 1× EC2 `m7i-flex.large` (`amd64`, 2 vCPU / 8 GiB) + 30 GiB `gp3` + S3 + SQS/DLQ | ~\$0.129 / hr (Free Plan credits) | ~\$0.105 / hr (Free Plan credits) | **\$0.00 out-of-pocket** (~\$0.26 credits) | **\$0.00 / mo** after `down` |
+| **Paid Plan (`t4g.large`)** | 1× EC2 Graviton `t4g.large` (`arm64`, 2 vCPU / 8 GiB) + 30 GiB `gp3` + S3 + SQS/DLQ | ~\$0.094 / hr | ~\$0.076 / hr | **~\$0.19** | **\$0.00 / mo** after `down` |
+| **Ultra-Budget (`t4g.medium`)** | 1× EC2 Graviton `t4g.medium` (`arm64`, 2 vCPU / 4 GiB) + 30 GiB `gp3` + S3 + SQS/DLQ | ~\$0.051 / hr | ~\$0.042 / hr | **~\$0.10** | **\$0.00 / mo** after `down` |
+
+*(Hourly totals include EC2 On-Demand + 30 GiB `gp3` EBS [`\$0.096/GB-mo` = `\$0.004/hr` in Sydney] + 1 in-use public IPv4 [`\$0.005/hr`]. S3 raw logs and SQS are effectively `\$0` under Free Tier.)*
 
 ### Why `t4g.large` Is the Default (Measured Container RSS)
 Measured via `docker stats` on the FocusShield stack (excluding LocalStack, which is replaced by managed AWS S3/SQS):

@@ -1,7 +1,7 @@
 variable "aws_region" {
-  description = "AWS region hosting the remote Terraform state bucket and FocusShield demo stack."
+  description = "AWS region hosting the remote Terraform state bucket and FocusShield demo stack (ap-southeast-2 default for APAC Free Plan SCP)."
   type        = string
-  default     = "us-east-1"
+  default     = "ap-southeast-2"
 }
 
 variable "github_repo" {

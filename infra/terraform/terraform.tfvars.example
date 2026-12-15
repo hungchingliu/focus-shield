@@ -1,6 +1,6 @@
 # Copy to terraform.tfvars (gitignored) and customize before running `make aws-up`.
 
-aws_region  = "us-east-1"
+aws_region  = "ap-southeast-2"
 environment = "demo"
 
 # Leave empty to auto-generate globally unique `focus-shield-raw-logs-<aws-account-id>`.

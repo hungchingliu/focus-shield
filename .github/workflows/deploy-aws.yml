@@ -13,6 +13,14 @@ on:
           - up
           - deploy-app
           - down
+      aws_region:
+        description: "AWS region (ap-southeast-2 default for APAC/Taiwan Free Plan SCP; us-east-1 for lowest Paid Plan rates)"
+        type: choice
+        required: true
+        default: ap-southeast-2
+        options:
+          - ap-southeast-2
+          - us-east-1
       instance_type:
         description: "EC2 instance type (m7i-flex.large = Free Plan 8 GiB; t4g.large = Paid Plan 8 GiB)"
         type: choice
@@ -73,7 +81,7 @@ jobs:
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
-          aws-region: us-east-1
+          aws-region: ${{ inputs.aws_region }}
 
       - name: Set up Terraform
         uses: hashicorp/setup-terraform@v3
@@ -87,7 +95,7 @@ jobs:
             backend "s3" {
               bucket       = "${{ vars.TF_STATE_BUCKET }}"
               key          = "demo/terraform.tfstate"
-              region       = "us-east-1"
+              region       = "${{ inputs.aws_region }}"
               encrypt      = true
               use_lockfile = true
             }
@@ -100,6 +108,7 @@ jobs:
       - name: Terraform plan
         if: inputs.action == 'plan'
         env:
+          TF_VAR_aws_region: ${{ inputs.aws_region }}
           TF_VAR_instance_type: ${{ inputs.instance_type }}
           TF_VAR_enable_budget: ${{ inputs.enable_budget }}
           TF_VAR_admin_cidr: ${{ vars.ADMIN_CIDR || '0.0.0.0/0' }}
@@ -109,6 +118,7 @@ jobs:
           terraform -chdir=infra/terraform plan -no-color -input=false
           {
             echo "## FocusShield Terraform Plan Complete"
+            echo "- **AWS Region**: \`${{ inputs.aws_region }}\`"
             echo "- **Instance Type**: \`${{ inputs.instance_type }}\`"
             echo "- **Enable Budget**: \`${{ inputs.enable_budget }}\`"
             echo "- Review the plan output in the job log, then re-run with \`action: up\` to provision."
@@ -117,6 +127,7 @@ jobs:
       - name: Terraform apply (provision AWS resources)
         if: inputs.action == 'up'
         env:
+          TF_VAR_aws_region: ${{ inputs.aws_region }}
           TF_VAR_instance_type: ${{ inputs.instance_type }}
           TF_VAR_enable_budget: ${{ inputs.enable_budget }}
           TF_VAR_admin_cidr: ${{ vars.ADMIN_CIDR || '0.0.0.0/0' }}
@@ -127,6 +138,7 @@ jobs:
       - name: Terraform destroy (teardown AWS resources to $0)
         if: inputs.action == 'down'
         env:
+          TF_VAR_aws_region: ${{ inputs.aws_region }}
           TF_VAR_instance_type: ${{ inputs.instance_type }}
           TF_VAR_enable_budget: ${{ inputs.enable_budget }}
           TF_VAR_admin_cidr: ${{ vars.ADMIN_CIDR || '0.0.0.0/0' }}

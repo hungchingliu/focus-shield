@@ -13,6 +13,7 @@ class EtlWorkerSettings(BaseSettings):
 
     s3_bucket: str = "focus-shield-raw-logs"
     sqs_queue_name: str = "focus-shield-ingest-queue"
+    sqs_dlq_name: str = "focus-shield-ingest-dlq"
     sqs_max_receive_count: int = 3
 
     clickhouse_host: str = "localhost"
@@ -24,3 +25,4 @@ class EtlWorkerSettings(BaseSettings):
     etl_metrics_port: int = 9101
     etl_poll_wait_seconds: int = 5
     etl_batch_insert_size: int = 500
+    etl_queue_metrics_interval_seconds: int = 5

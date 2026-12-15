@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from focus_shield.contracts import (
     RawActivityEvent,
     S3ObjectRef,
+    parse_raw_record_json,
     parse_s3_event_notification,
     split_event_at_utc_midnight,
 )
@@ -87,7 +88,7 @@ class BatchProcessor:
                     if not line:
                         continue
                     try:
-                        event = RawActivityEvent.model_validate_json(line)
+                        event = parse_raw_record_json(line)
                     except ValidationError as exc:
                         invalid_records += 1
                         ETL_RECORDS_TOTAL.labels(source=ref.source, status="invalid").inc()

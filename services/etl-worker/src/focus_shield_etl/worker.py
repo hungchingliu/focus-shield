@@ -10,11 +10,54 @@ import boto3
 import structlog
 from prometheus_client import start_http_server
 
+from focus_shield.contracts import parse_s3_event_notification
 from focus_shield_etl.clickhouse_sink import ClickHouseSink
 from focus_shield_etl.config import EtlWorkerSettings
 from focus_shield_etl.logging import configure_logging
-from focus_shield_etl.metrics import ETL_DLQ_TOTAL
+from focus_shield_etl.metrics import (
+    ETL_DLQ_TOTAL,
+    SQS_DLQ_MESSAGES,
+    SQS_QUEUE_MESSAGES,
+)
 from focus_shield_etl.processor import BatchProcessor
+
+
+def extract_source_from_sqs_body(raw_body: str) -> str:
+    """Extract logical source name from an SQS S3 notification body, or 'unknown'."""
+    try:
+        refs = parse_s3_event_notification(raw_body)
+    except Exception:
+        return "unknown"
+    return refs[0].source if refs else "unknown"
+
+
+def refresh_queue_depth_metrics(
+    *,
+    sqs_client: Any,
+    queue_name: str,
+    queue_url: str,
+    dlq_name: str,
+    dlq_url: str,
+    logger: structlog.stdlib.BoundLogger,
+) -> tuple[int, int]:
+    """Query SQS ApproximateNumberOfMessages for main queue & DLQ and update Gauges."""
+    try:
+        main_attrs = sqs_client.get_queue_attributes(
+            QueueUrl=queue_url,
+            AttributeNames=["ApproximateNumberOfMessages"],
+        ).get("Attributes", {})
+        dlq_attrs = sqs_client.get_queue_attributes(
+            QueueUrl=dlq_url,
+            AttributeNames=["ApproximateNumberOfMessages"],
+        ).get("Attributes", {})
+        main_depth = int(main_attrs.get("ApproximateNumberOfMessages", "0"))
+        dlq_depth = int(dlq_attrs.get("ApproximateNumberOfMessages", "0"))
+        SQS_QUEUE_MESSAGES.labels(queue_name=queue_name).set(main_depth)
+        SQS_DLQ_MESSAGES.labels(queue_name=dlq_name).set(dlq_depth)
+        return main_depth, dlq_depth
+    except Exception as exc:
+        logger.warning("sqs_depth_poll_failed", error=str(exc))
+        return 0, 0
 
 
 def _wait_for_clickhouse(
@@ -89,6 +132,7 @@ def run_worker(settings: EtlWorkerSettings | None = None) -> int:
 
     sink = _wait_for_clickhouse(cfg, logger, stop_event)
     queue_url = _wait_for_queue_url(sqs_client, cfg.sqs_queue_name, logger, stop_event)
+    dlq_url = _wait_for_queue_url(sqs_client, cfg.sqs_dlq_name, logger, stop_event)
     processor = BatchProcessor(
         s3_client=s3_client,
         sink=sink,
@@ -96,8 +140,21 @@ def run_worker(settings: EtlWorkerSettings | None = None) -> int:
         batch_insert_size=cfg.etl_batch_insert_size,
     )
 
+    last_depth_poll = 0.0
     logger.info("worker_polling_started", queue_name=cfg.sqs_queue_name)
     while not stop_event.is_set():
+        now = time.monotonic()
+        if now - last_depth_poll >= cfg.etl_queue_metrics_interval_seconds:
+            refresh_queue_depth_metrics(
+                sqs_client=sqs_client,
+                queue_name=cfg.sqs_queue_name,
+                queue_url=queue_url,
+                dlq_name=cfg.sqs_dlq_name,
+                dlq_url=dlq_url,
+                logger=logger,
+            )
+            last_depth_poll = now
+
         try:
             response = sqs_client.receive_message(
                 QueueUrl=queue_url,
@@ -121,10 +178,12 @@ def run_worker(settings: EtlWorkerSettings | None = None) -> int:
                 processor.process_sqs_message(body)
                 sqs_client.delete_message(QueueUrl=queue_url, ReceiptHandle=receipt_handle)
             except Exception as exc:
+                source = extract_source_from_sqs_body(body)
                 if receive_count >= cfg.sqs_max_receive_count:
-                    ETL_DLQ_TOTAL.labels(source="unknown", reason=type(exc).__name__).inc()
+                    ETL_DLQ_TOTAL.labels(source=source, reason=type(exc).__name__).inc()
                 logger.error(
                     "sqs_message_unacknowledged",
+                    source=source,
                     receive_count=receive_count,
                     error=str(exc),
                 )

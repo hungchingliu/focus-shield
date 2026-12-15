@@ -2,12 +2,18 @@ from __future__ import annotations
 
 import json
 import random
-from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
 from uuid import UUID
 
-from focus_shield.contracts import ActivityCategory, RawActivityEvent
+from focus_shield.contracts import ActivityCategory, RawActivityEvent, RawPingEvent
+from focus_shield_generator.sources import (
+    ALL_SOURCES,
+    IOS_SCREENTIME_SPEC,
+    AppTemplate,
+    build_source_metadata,
+    get_source_spec,
+)
 
 
 class GeneratorProfile(StrEnum):
@@ -17,87 +23,9 @@ class GeneratorProfile(StrEnum):
     POISON_PILL = "poison_pill"
 
 
-@dataclass(frozen=True)
-class AppTemplate:
-    app_name: str
-    category: ActivityCategory
-    titles: tuple[str, ...]
-    min_sec: int
-    max_sec: int
-    weight_normal: int
-    weight_heavy_sns: int
-
-
-DEVICES: tuple[tuple[str, str], ...] = (
-    ("iphone-15-pro", "iPhone 15 Pro"),
-    ("macbook-pro-14", "MacBook Pro 14"),
-)
-
-APP_CATALOG: tuple[AppTemplate, ...] = (
-    AppTemplate(
-        app_name="Instagram",
-        category=ActivityCategory.SOCIAL,
-        titles=("Reels feed", "Stories browsing", "Direct messages"),
-        min_sec=180,
-        max_sec=1800,
-        weight_normal=20,
-        weight_heavy_sns=45,
-    ),
-    AppTemplate(
-        app_name="X",
-        category=ActivityCategory.SOCIAL,
-        titles=("For You timeline", "Tech news threads", "Notifications"),
-        min_sec=120,
-        max_sec=1200,
-        weight_normal=15,
-        weight_heavy_sns=30,
-    ),
-    AppTemplate(
-        app_name="YouTube",
-        category=ActivityCategory.ENTERTAINMENT,
-        titles=("System Design Deep Dive", "Tech Shorts", "Podcast replay"),
-        min_sec=300,
-        max_sec=2700,
-        weight_normal=20,
-        weight_heavy_sns=35,
-    ),
-    AppTemplate(
-        app_name="VS Code",
-        category=ActivityCategory.PRODUCTIVITY,
-        titles=("focus-shield repo", "ClickHouse DDL review", "Pytest debugging"),
-        min_sec=600,
-        max_sec=3600,
-        weight_normal=25,
-        weight_heavy_sns=10,
-    ),
-    AppTemplate(
-        app_name="Slack",
-        category=ActivityCategory.COMMUNICATION,
-        titles=("#eng-datahub", "Direct messages", "Incident triage"),
-        min_sec=90,
-        max_sec=900,
-        weight_normal=15,
-        weight_heavy_sns=10,
-    ),
-    AppTemplate(
-        app_name="Kindle",
-        category=ActivityCategory.READING,
-        titles=("Designing Data-Intensive Applications", "Staff Engineer"),
-        min_sec=600,
-        max_sec=2400,
-        weight_normal=12,
-        weight_heavy_sns=5,
-    ),
-    AppTemplate(
-        app_name="Calendar",
-        category=ActivityCategory.UTILITIES,
-        titles=("Weekly schedule review", "Focus block planning"),
-        min_sec=60,
-        max_sec=420,
-        weight_normal=8,
-        weight_heavy_sns=5,
-    ),
-)
+# Backward-compatible aliases for M1 consumers/tests
+DEVICES = IOS_SCREENTIME_SPEC.devices
+APP_CATALOG = IOS_SCREENTIME_SPEC.apps
 
 
 def _deterministic_uuid(rng: random.Random) -> UUID:
@@ -112,14 +40,15 @@ def generate_events(
     profile: GeneratorProfile = GeneratorProfile.NORMAL,
     seed: int = 42,
 ) -> list[RawActivityEvent]:
-    """Generate deterministic Screen Time interval events for a UTC date."""
+    """Generate deterministic Screen Time interval events for a UTC date and source."""
     if count <= 0:
         raise ValueError("count must be positive")
 
+    spec = get_source_spec(source)
     rng = random.Random(seed)
     weights = [
         tpl.weight_heavy_sns if profile == GeneratorProfile.HEAVY_SNS else tpl.weight_normal
-        for tpl in APP_CATALOG
+        for tpl in spec.apps
     ]
 
     day_start = datetime(
@@ -136,8 +65,8 @@ def generate_events(
     regular_count = count - 1 if profile == GeneratorProfile.MIDNIGHT_CROSSOVER else count
 
     for idx in range(regular_count):
-        tpl = rng.choices(APP_CATALOG, weights=weights, k=1)[0]
-        device_id, device_name = rng.choice(DEVICES)
+        tpl: AppTemplate = rng.choices(spec.apps, weights=weights, k=1)[0]
+        device_id, device_name = rng.choice(spec.devices)
         title = rng.choice(tpl.titles)
         duration_sec = rng.randint(tpl.min_sec, tpl.max_sec)
         # Keep regular sessions strictly within [00:00:00Z, 23:59:59Z]
@@ -145,6 +74,13 @@ def generate_events(
         offset_sec = rng.randint(0, max_offset)
         started_at = day_start + timedelta(seconds=offset_sec)
         ended_at = started_at + timedelta(seconds=duration_sec)
+        metadata = build_source_metadata(
+            spec,
+            tpl,
+            profile=profile.value,
+            seq=idx,
+            rng=rng,
+        )
 
         events.append(
             RawActivityEvent(
@@ -158,11 +94,7 @@ def generate_events(
                 started_at=started_at,
                 ended_at=ended_at,
                 duration_sec=duration_sec,
-                metadata={
-                    "profile": profile.value,
-                    "seq": idx,
-                    "pickups": rng.randint(1, 5),
-                },
+                metadata=metadata,
             )
         )
 
@@ -170,12 +102,13 @@ def generate_events(
         # Deliberate 23:45Z -> 00:25Z session to verify ETL UTC midnight splitting
         cross_start = day_start + timedelta(hours=23, minutes=45)
         cross_end = cross_start + timedelta(minutes=40)
+        device_id, device_name = spec.devices[0]
         events.append(
             RawActivityEvent(
                 event_id=_deterministic_uuid(rng),
                 source=source,
-                device_id="iphone-15-pro",
-                device_name="iPhone 15 Pro",
+                device_id=device_id,
+                device_name=device_name,
                 app_name="YouTube",
                 title="Late night documentary",
                 category=ActivityCategory.ENTERTAINMENT,
@@ -189,6 +122,39 @@ def generate_events(
     return events
 
 
+def generate_ping_events(
+    *,
+    event_date: date,
+    count: int,
+    source: str = "chat-ping-mock",
+    profile: GeneratorProfile = GeneratorProfile.NORMAL,
+    seed: int = 42,
+) -> list[RawPingEvent]:
+    """Generate deterministic raw heartbeat/ping events for ping-based sources."""
+    intervals = generate_events(
+        event_date=event_date,
+        count=count,
+        source=source,
+        profile=profile,
+        seed=seed,
+    )
+    return [
+        RawPingEvent(
+            event_id=ev.event_id,
+            source=ev.source,
+            device_id=ev.device_id,
+            device_name=ev.device_name,
+            app_name=ev.app_name,
+            title=ev.title,
+            category=ev.category,
+            observed_at=ev.started_at,
+            heartbeat_sec=min(ev.duration_sec, 3600),
+            metadata=ev.metadata,
+        )
+        for ev in intervals
+    ]
+
+
 def build_jsonl_lines(
     *,
     event_date: date,
@@ -197,15 +163,26 @@ def build_jsonl_lines(
     profile: GeneratorProfile = GeneratorProfile.NORMAL,
     seed: int = 42,
 ) -> list[str]:
-    """Build JSONL lines, injecting malformed rows when profile is POISON_PILL."""
-    events = generate_events(
-        event_date=event_date,
-        count=count,
-        source=source,
-        profile=profile,
-        seed=seed,
-    )
-    lines = [event.model_dump_json() for event in events]
+    """Build JSONL lines (raw pings for ping sources; malformed rows for poison_pill)."""
+    spec = get_source_spec(source)
+    if spec.emit_pings:
+        pings = generate_ping_events(
+            event_date=event_date,
+            count=count,
+            source=source,
+            profile=profile,
+            seed=seed,
+        )
+        lines = [ping.model_dump_json() for ping in pings]
+    else:
+        events = generate_events(
+            event_date=event_date,
+            count=count,
+            source=source,
+            profile=profile,
+            seed=seed,
+        )
+        lines = [event.model_dump_json() for event in events]
 
     if profile == GeneratorProfile.POISON_PILL:
         lines.append("{not-valid-json")
@@ -227,3 +204,15 @@ def build_jsonl_lines(
         )
 
     return lines
+
+
+__all__ = [
+    "ALL_SOURCES",
+    "APP_CATALOG",
+    "DEVICES",
+    "AppTemplate",
+    "GeneratorProfile",
+    "build_jsonl_lines",
+    "generate_events",
+    "generate_ping_events",
+]

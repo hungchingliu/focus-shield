@@ -93,7 +93,12 @@ export function AppBreakdownTable({
                         {item.category}
                       </span>
                     </td>
-                    <td className="px-4 py-3.5 text-xs text-slate-600">{item.device_name}</td>
+                    <td className="px-4 py-3.5 text-xs text-slate-600">
+                      <div>{item.device_name}</div>
+                      <div className="mt-0.5 font-mono text-[11px] text-slate-400">
+                        {item.source}
+                      </div>
+                    </td>
                     <td className="px-4 py-3.5 text-right text-xs font-medium text-slate-700">
                       {item.session_count}
                     </td>

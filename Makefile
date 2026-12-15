@@ -1,4 +1,4 @@
-.PHONY: help sync lint format test ui-install ui-lint ui-build ui-dev up down logs verify-m1 verify-m2
+.PHONY: help sync lint format test ui-install ui-lint ui-build ui-dev up down logs verify-m1 verify-m2 verify-m3
 
 COMPOSE_FILE := infra/local/docker-compose.yml
 
@@ -44,3 +44,6 @@ verify-m1: ## Run M1 end-to-end POC smoke test
 
 verify-m2: ## Run M2 OLAP + FastAPI + React E2E verification
 	scripts/verify_m2_olap_api.sh
+
+verify-m3: ## Run M3 5-source, DLQ chaos, and Prometheus/Grafana verification
+	scripts/verify_m3_resilience.sh

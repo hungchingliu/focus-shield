@@ -15,9 +15,11 @@ DLQ_ARN=$(awslocal sqs get-queue-attributes \
   --query 'Attributes.QueueArn' \
   --output text)
 
+SQS_VISIBILITY_TIMEOUT="${SQS_VISIBILITY_TIMEOUT:-5}"
+
 ATTRIBUTES_JSON=$(cat <<EOF
 {
-  "VisibilityTimeout": "60",
+  "VisibilityTimeout": "${SQS_VISIBILITY_TIMEOUT}",
   "RedrivePolicy": "{\"deadLetterTargetArn\":\"${DLQ_ARN}\",\"maxReceiveCount\":\"3\"}"
 }
 EOF

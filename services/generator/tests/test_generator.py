@@ -3,8 +3,10 @@ from __future__ import annotations
 import gzip
 from datetime import date
 
-from focus_shield.contracts import RawActivityEvent
+from focus_shield.contracts import RawActivityEvent, RawPingEvent, parse_raw_record_json
+from focus_shield_generator.cli import main as cli_main
 from focus_shield_generator.mock_data import (
+    ALL_SOURCES,
     GeneratorProfile,
     build_jsonl_lines,
     generate_events,
@@ -95,3 +97,29 @@ def test_upload_batch_to_s3_canonical_key_and_gzip() -> None:
     assert len(stub.uploads) == 1
     decompressed = gzip.decompress(payload).decode("utf-8").strip().splitlines()
     assert len(decompressed) == 4
+
+
+def test_all_five_sources_generate_valid_records() -> None:
+    assert len(ALL_SOURCES) == 5
+    for src in ALL_SOURCES:
+        lines = build_jsonl_lines(
+            event_date=date(2026, 12, 15),
+            count=5,
+            source=src,
+            seed=42,
+        )
+        assert len(lines) == 5
+        for line in lines:
+            if src == "chat-ping-mock":
+                ping = RawPingEvent.model_validate_json(line)
+                assert ping.source == src
+            parsed = parse_raw_record_json(line)
+            assert parsed.source == src
+            if src == "chat-ping-mock":
+                assert parsed.metadata["normalized_from"] == "ping"
+
+
+def test_cli_source_all_dry_run_exits_zero() -> None:
+    rc = cli_main(["--date", "2026-12-15", "--count", "3", "--source", "all", "--dry-run"])
+    assert rc == 0
+

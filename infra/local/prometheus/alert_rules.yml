@@ -1,0 +1,32 @@
+groups:
+  - name: focus-shield-ops-alerts
+    rules:
+      - alert: FocusShieldDlqNonEmpty
+        expr: sum(focus_shield_sqs_dlq_messages) > 0
+        for: 15s
+        labels:
+          severity: critical
+          service: focus-shield-etl-worker
+        annotations:
+          summary: "FocusShield SQS DLQ has unprocessed messages"
+          description: "{{ $value }} message(s) are currently parked in focus-shield-ingest-dlq."
+
+      - alert: FocusShieldEtlBatchFailureSpike
+        expr: sum(increase(focus_shield_etl_batches_total{status="failed"}[5m])) > 0
+        for: 10s
+        labels:
+          severity: warning
+          service: focus-shield-etl-worker
+        annotations:
+          summary: "FocusShield ETL batch processing failures detected"
+          description: "{{ $value }} failed ETL batch attempt(s) in the last 5 minutes."
+
+      - alert: FocusShieldApi5xxErrors
+        expr: sum(increase(focus_shield_api_requests_total{status_code=~"5.."}[5m])) > 0
+        for: 15s
+        labels:
+          severity: critical
+          service: focus-shield-api
+        annotations:
+          summary: "FocusShield API returning 5xx server errors"
+          description: "{{ $value }} HTTP 5xx responses recorded in the last 5 minutes."

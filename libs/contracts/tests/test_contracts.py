@@ -17,7 +17,10 @@ from focus_shield.contracts import (
     ErrorEnvelope,
     RawActivityEvent,
     RawEventDrilldownItem,
+    RawPingEvent,
     build_raw_s3_key,
+    normalize_ping_to_interval,
+    parse_raw_record_json,
     parse_s3_event_notification,
     split_event_at_utc_midnight,
 )
@@ -235,4 +238,39 @@ def test_api_contract_models_validate() -> None:
         metadata={"pickups": 1},
     )
     assert drill.duration_sec == 1470
+
+
+def test_raw_ping_normalizes_to_interval_and_splits_midnight() -> None:
+    ping = RawPingEvent(
+        event_id=UUID("550e8400-e29b-41d4-a716-446655440123"),
+        source="chat-ping-mock",
+        device_id="macbook-pro-14",
+        device_name="MacBook Pro 14",
+        app_name="Slack",
+        title="#incidents burst",
+        category=ActivityCategory.COMMUNICATION,
+        observed_at=datetime(2026, 12, 14, 23, 55, 0, tzinfo=UTC),
+        heartbeat_sec=600,
+        metadata={"mentions": 3},
+    )
+    interval = normalize_ping_to_interval(ping)
+    assert interval.started_at == datetime(2026, 12, 14, 23, 55, 0, tzinfo=UTC)
+    assert interval.ended_at == datetime(2026, 12, 15, 0, 5, 0, tzinfo=UTC)
+    assert interval.duration_sec == 600
+    assert interval.metadata["normalized_from"] == "ping"
+    assert interval.metadata["mentions"] == 3
+
+    parsed = parse_raw_record_json(ping.model_dump_json())
+    assert parsed == interval
+
+    segments = split_event_at_utc_midnight(parsed)
+    assert len(segments) == 2
+    assert segments[0].duration_sec == 300
+    assert segments[1].duration_sec == 300
+
+
+def test_parse_raw_record_json_rejects_malformed_json() -> None:
+    with pytest.raises(ValidationError):
+        parse_raw_record_json("{not-valid-json")
+
 

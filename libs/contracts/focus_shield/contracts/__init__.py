@@ -17,6 +17,9 @@ from focus_shield.contracts.api import (
 from focus_shield.contracts.events import (
     ActivityCategory,
     RawActivityEvent,
+    RawPingEvent,
+    normalize_ping_to_interval,
+    parse_raw_record_json,
     split_event_at_utc_midnight,
 )
 from focus_shield.contracts.messaging import (
@@ -41,9 +44,12 @@ __all__ = [
     "RawActivityEvent",
     "RawEventDrilldownItem",
     "RawEventDrilldownResponse",
+    "RawPingEvent",
     "ReadinessResponse",
     "S3ObjectRef",
     "build_raw_s3_key",
+    "normalize_ping_to_interval",
+    "parse_raw_record_json",
     "parse_s3_event_notification",
     "split_event_at_utc_midnight",
 ]

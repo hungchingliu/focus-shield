@@ -10,11 +10,17 @@ from uuid import UUID
 
 import pytest
 
-from focus_shield.contracts import ActivityCategory, RawActivityEvent, build_raw_s3_key
+from focus_shield.contracts import (
+    ActivityCategory,
+    RawActivityEvent,
+    RawPingEvent,
+    build_raw_s3_key,
+)
 from focus_shield_etl.clickhouse_sink import event_to_clickhouse_row
 from focus_shield_etl.logging import configure_logging
-from focus_shield_etl.metrics import ETL_RECORDS_TOTAL
+from focus_shield_etl.metrics import ETL_RECORDS_TOTAL, SQS_DLQ_MESSAGES, SQS_QUEUE_MESSAGES
 from focus_shield_etl.processor import BatchProcessor
+from focus_shield_etl.worker import extract_source_from_sqs_body, refresh_queue_depth_metrics
 
 
 class _StubS3:
@@ -173,3 +179,66 @@ def test_processor_raises_on_corrupt_gzip_so_sqs_retries_to_dlq() -> None:
     with pytest.raises(OSError):
         processor.process_sqs_message(_s3_event_body(bucket, key))
     assert sink.rows == []
+
+
+def test_processor_normalizes_raw_ping_events_and_splits_midnight() -> None:
+    bucket = "focus-shield-raw-logs"
+    key = build_raw_s3_key("chat-ping-mock", date(2026, 12, 15), "batch-ping-01")
+    ping = RawPingEvent(
+        event_id=UUID("550e8400-e29b-41d4-a716-446655440555"),
+        source="chat-ping-mock",
+        device_id="macbook-pro-14",
+        device_name="MacBook Pro 14",
+        app_name="Slack",
+        title="#alerts-ops thread",
+        category=ActivityCategory.COMMUNICATION,
+        observed_at=datetime(2026, 12, 15, 23, 58, 0, tzinfo=UTC),
+        heartbeat_sec=240,
+        metadata={"mentions": 2},
+    )
+    payload = _gzip_lines([ping.model_dump_json()])
+    sink = _MemorySink()
+    processor = BatchProcessor(
+        s3_client=_StubS3({(bucket, key): payload}),
+        sink=sink,
+        logger=configure_logging(),
+    )
+
+    stats = processor.process_sqs_message(_s3_event_body(bucket, key))
+    assert stats.ingested_rows == 2
+    assert stats.invalid_records == 0
+    assert sink.rows[0][1].duration_sec == 120
+    assert sink.rows[1][1].duration_sec == 120
+    assert sink.rows[0][1].metadata["normalized_from"] == "ping"
+
+
+def test_extract_source_from_sqs_body_and_queue_depth_metrics() -> None:
+    key = build_raw_s3_key("browser-ext-mock", date(2026, 12, 15), "batch-x")
+    assert extract_source_from_sqs_body(_s3_event_body("focus-shield-raw-logs", key)) == (
+        "browser-ext-mock"
+    )
+    assert extract_source_from_sqs_body("{not-json") == "unknown"
+
+    class _StubSqs:
+        def get_queue_attributes(
+            self,
+            *,
+            QueueUrl: str,
+            AttributeNames: list[str],
+        ) -> dict[str, dict[str, str]]:
+            if "dlq" in QueueUrl:
+                return {"Attributes": {"ApproximateNumberOfMessages": "2"}}
+            return {"Attributes": {"ApproximateNumberOfMessages": "5"}}
+
+    main_depth, dlq_depth = refresh_queue_depth_metrics(
+        sqs_client=_StubSqs(),
+        queue_name="focus-shield-ingest-queue",
+        queue_url="http://localhost:4566/000/focus-shield-ingest-queue",
+        dlq_name="focus-shield-ingest-dlq",
+        dlq_url="http://localhost:4566/000/focus-shield-ingest-dlq",
+        logger=configure_logging(),
+    )
+    assert (main_depth, dlq_depth) == (5, 2)
+    assert SQS_QUEUE_MESSAGES.labels(queue_name="focus-shield-ingest-queue")._value.get() == 5.0
+    assert SQS_DLQ_MESSAGES.labels(queue_name="focus-shield-ingest-dlq")._value.get() == 2.0
+

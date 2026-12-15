@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: "Deployment action (plan = preview, up = provision + deploy, deploy-app = Helm only, down = destroy to $0)"
+        description: "Deployment action (plan = preview only, up = plan -> approve -> apply + helm, deploy-app = helm only, down = destroy plan -> approve -> destroy)"
         type: choice
         required: true
         default: plan
@@ -56,24 +56,17 @@ permissions:
   contents: read
 
 jobs:
-  provision-infra:
-    name: "1. Infrastructure (Terraform)"
+  plan-infra:
+    name: "1. Plan Infrastructure (Terraform)"
+    if: inputs.action == 'plan' || inputs.action == 'up' || inputs.action == 'down'
     runs-on: ubuntu-latest
-    environment: aws-demo
-    outputs:
-      ec2_instance_id: ${{ steps.tf_outputs.outputs.ec2_instance_id }}
-      ec2_public_ip: ${{ steps.tf_outputs.outputs.ec2_public_ip }}
-      s3_bucket_name: ${{ steps.tf_outputs.outputs.s3_bucket_name }}
-      sqs_queue_name: ${{ steps.tf_outputs.outputs.sqs_queue_name }}
-      sqs_dlq_name: ${{ steps.tf_outputs.outputs.sqs_dlq_name }}
-      aws_region: ${{ steps.tf_outputs.outputs.aws_region }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Verify required GitHub Environment variables
+      - name: Verify required GitHub Repository variables
         run: |
           if [ -z "${{ vars.AWS_DEPLOY_ROLE_ARN }}" ] || [ -z "${{ vars.TF_STATE_BUCKET }}" ]; then
-            echo "::error::Missing AWS_DEPLOY_ROLE_ARN or TF_STATE_BUCKET in GitHub Environment 'aws-demo'. Run infra/terraform/bootstrap first (see docs/RUNBOOK.md)."
+            echo "::error::Missing AWS_DEPLOY_ROLE_ARN or TF_STATE_BUCKET in GitHub Repository variables (Settings -> Secrets and variables -> Actions -> Variables)."
             exit 1
           fi
 
@@ -105,8 +98,7 @@ jobs:
       - name: Terraform init
         run: terraform -chdir=infra/terraform init -input=false
 
-      - name: Terraform plan
-        if: inputs.action == 'plan'
+      - name: Generate Terraform plan (create/update or destroy)
         env:
           TF_VAR_aws_region: ${{ inputs.aws_region }}
           TF_VAR_instance_type: ${{ inputs.instance_type }}
@@ -115,37 +107,96 @@ jobs:
           TF_VAR_budget_alert_email: ${{ vars.BUDGET_ALERT_EMAIL || '' }}
           TF_VAR_ghcr_owner: ${{ github.repository_owner }}
         run: |
-          terraform -chdir=infra/terraform plan -no-color -input=false
+          PLAN_FLAGS="-out=tfplan -no-color -input=false"
+          if [ "${{ inputs.action }}" = "down" ]; then
+            PLAN_FLAGS="-destroy ${PLAN_FLAGS}"
+          fi
+          terraform -chdir=infra/terraform plan ${PLAN_FLAGS} | tee /tmp/tfplan.txt
+
           {
-            echo "## FocusShield Terraform Plan Complete"
+            echo "## 1. Terraform Plan Review (\`${{ inputs.action }}\`)"
             echo "- **AWS Region**: \`${{ inputs.aws_region }}\`"
             echo "- **Instance Type**: \`${{ inputs.instance_type }}\`"
             echo "- **Enable Budget**: \`${{ inputs.enable_budget }}\`"
-            echo "- Review the plan output in the job log, then re-run with \`action: up\` to provision."
+            echo ""
+            echo "<details><summary>Click to inspect full Terraform plan diff</summary>"
+            echo ""
+            echo '```hcl'
+            tail -n 160 /tmp/tfplan.txt
+            echo '```'
+            echo "</details>"
+            if [ "${{ inputs.action }}" = "up" ] || [ "${{ inputs.action }}" = "down" ]; then
+              echo ""
+              echo "> **Next**: Review the diff above, then click **Review deployments -> Approve and deploy** on \`aws-demo\` to apply this exact saved plan."
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Terraform apply (provision AWS resources)
-        if: inputs.action == 'up'
-        env:
-          TF_VAR_aws_region: ${{ inputs.aws_region }}
-          TF_VAR_instance_type: ${{ inputs.instance_type }}
-          TF_VAR_enable_budget: ${{ inputs.enable_budget }}
-          TF_VAR_admin_cidr: ${{ vars.ADMIN_CIDR || '0.0.0.0/0' }}
-          TF_VAR_budget_alert_email: ${{ vars.BUDGET_ALERT_EMAIL || '' }}
-          TF_VAR_ghcr_owner: ${{ github.repository_owner }}
-        run: terraform -chdir=infra/terraform apply -auto-approve -no-color -input=false
+      - name: Upload saved Terraform plan for approval stage
+        if: inputs.action == 'up' || inputs.action == 'down'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfplan-${{ github.run_id }}
+          path: infra/terraform/tfplan
+          retention-days: 1
 
-      - name: Terraform destroy (teardown AWS resources to $0)
-        if: inputs.action == 'down'
-        env:
-          TF_VAR_aws_region: ${{ inputs.aws_region }}
-          TF_VAR_instance_type: ${{ inputs.instance_type }}
-          TF_VAR_enable_budget: ${{ inputs.enable_budget }}
-          TF_VAR_admin_cidr: ${{ vars.ADMIN_CIDR || '0.0.0.0/0' }}
-          TF_VAR_budget_alert_email: ${{ vars.BUDGET_ALERT_EMAIL || '' }}
-          TF_VAR_ghcr_owner: ${{ github.repository_owner }}
+  apply-infra:
+    name: "2. Apply Infrastructure (Approved)"
+    needs: [plan-infra]
+    if: always() && (inputs.action == 'up' || inputs.action == 'down' || inputs.action == 'deploy-app') && (needs.plan-infra.result == 'success' || needs.plan-infra.result == 'skipped')
+    runs-on: ubuntu-latest
+    environment: aws-demo
+    outputs:
+      ec2_instance_id: ${{ steps.tf_outputs.outputs.ec2_instance_id }}
+      ec2_public_ip: ${{ steps.tf_outputs.outputs.ec2_public_ip }}
+      s3_bucket_name: ${{ steps.tf_outputs.outputs.s3_bucket_name }}
+      sqs_queue_name: ${{ steps.tf_outputs.outputs.sqs_queue_name }}
+      sqs_dlq_name: ${{ steps.tf_outputs.outputs.sqs_dlq_name }}
+      aws_region: ${{ steps.tf_outputs.outputs.aws_region }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials via keyless OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ inputs.aws_region }}
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.14.0"
+
+      - name: Configure S3 remote state backend with native lockfile
         run: |
-          terraform -chdir=infra/terraform destroy -auto-approve -no-color -input=false
+          cat <<EOF > infra/terraform/backend_override.tf
+          terraform {
+            backend "s3" {
+              bucket       = "${{ vars.TF_STATE_BUCKET }}"
+              key          = "demo/terraform.tfstate"
+              region       = "${{ inputs.aws_region }}"
+              encrypt      = true
+              use_lockfile = true
+            }
+          }
+          EOF
+
+      - name: Terraform init
+        run: terraform -chdir=infra/terraform init -input=false
+
+      - name: Download reviewed Terraform plan
+        if: inputs.action == 'up' || inputs.action == 'down'
+        uses: actions/download-artifact@v4
+        with:
+          name: tfplan-${{ github.run_id }}
+          path: infra/terraform
+
+      - name: Apply exact reviewed Terraform plan
+        if: inputs.action == 'up' || inputs.action == 'down'
+        run: terraform -chdir=infra/terraform apply -auto-approve -no-color -input=false tfplan
+
+      - name: Summarize teardown completion
+        if: inputs.action == 'down'
+        run: |
           {
             echo "## FocusShield AWS Teardown Complete (\$0/mo)"
             echo "All ephemeral demo resources (EC2, EBS, S3 raw logs, SQS/DLQ, Security Group, IAM instance profile) have been destroyed."
@@ -164,8 +215,8 @@ jobs:
           echo "aws_region=$(terraform -chdir=infra/terraform output -raw aws_region)" >> "$GITHUB_OUTPUT"
 
   deploy-helm:
-    name: "2. Containers & Helm (via AWS SSM)"
-    needs: [provision-infra]
+    name: "3. Deploy Containers & Helm (via AWS SSM)"
+    needs: [apply-infra]
     if: inputs.action == 'up' || inputs.action == 'deploy-app'
     runs-on: ubuntu-latest
     environment: aws-demo
@@ -174,11 +225,11 @@ jobs:
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
-          aws-region: ${{ needs.provision-infra.outputs.aws_region }}
+          aws-region: ${{ needs.apply-infra.outputs.aws_region }}
 
       - name: Wait for EC2 k3s host to register with AWS SSM
         env:
-          INSTANCE_ID: ${{ needs.provision-infra.outputs.ec2_instance_id }}
+          INSTANCE_ID: ${{ needs.apply-infra.outputs.ec2_instance_id }}
         run: |
           echo "Waiting for SSM agent on ${INSTANCE_ID}..."
           for i in $(seq 1 40); do
@@ -197,11 +248,11 @@ jobs:
 
       - name: Deploy Helm chart (and optional 5-source seed) via AWS SSM
         env:
-          INSTANCE_ID: ${{ needs.provision-infra.outputs.ec2_instance_id }}
-          AWS_REGION: ${{ needs.provision-infra.outputs.aws_region }}
-          S3_BUCKET: ${{ needs.provision-infra.outputs.s3_bucket_name }}
-          SQS_QUEUE_NAME: ${{ needs.provision-infra.outputs.sqs_queue_name }}
-          SQS_DLQ_NAME: ${{ needs.provision-infra.outputs.sqs_dlq_name }}
+          INSTANCE_ID: ${{ needs.apply-infra.outputs.ec2_instance_id }}
+          AWS_REGION: ${{ needs.apply-infra.outputs.aws_region }}
+          S3_BUCKET: ${{ needs.apply-infra.outputs.s3_bucket_name }}
+          SQS_QUEUE_NAME: ${{ needs.apply-infra.outputs.sqs_queue_name }}
+          SQS_DLQ_NAME: ${{ needs.apply-infra.outputs.sqs_dlq_name }}
           REPO_URL: https://github.com/${{ github.repository }}.git
           COMMIT_SHA: ${{ github.sha }}
           GHCR_OWNER: ${{ github.repository_owner }}
@@ -315,9 +366,9 @@ jobs:
 
       - name: Publish live demo URLs to GitHub Job Summary
         run: |
-          IP="${{ needs.provision-infra.outputs.ec2_public_ip }}"
-          INSTANCE_ID="${{ needs.provision-infra.outputs.ec2_instance_id }}"
-          REGION="${{ needs.provision-infra.outputs.aws_region }}"
+          IP="${{ needs.apply-infra.outputs.ec2_public_ip }}"
+          INSTANCE_ID="${{ needs.apply-infra.outputs.ec2_instance_id }}"
+          REGION="${{ needs.apply-infra.outputs.aws_region }}"
           {
             echo "## FocusShield Live AWS Deployment Ready"
             echo "| Endpoint | URL |"

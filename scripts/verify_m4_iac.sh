@@ -101,7 +101,7 @@ assert "jobs" in ci and len(ci["jobs"]) == 5, f"Expected 5 CI jobs, found {list(
 
 with open(sys.argv[2], encoding="utf-8") as fh:
     cd = yaml.safe_load(fh)
-assert set(cd.get("jobs", {}).keys()) == {"provision-infra", "deploy-helm"}, (
+assert set(cd.get("jobs", {}).keys()) == {"plan-infra", "apply-infra", "deploy-helm"}, (
     f"Unexpected CD jobs: {list(cd.get('jobs', {}))}"
 )
 print(

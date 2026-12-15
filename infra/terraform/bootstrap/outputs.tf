@@ -9,11 +9,12 @@ output "aws_deploy_role_arn" {
 }
 
 output "github_environment_setup" {
-  description = "Quick summary of the GitHub Environment (aws-demo) variables to configure."
+  description = "Quick summary of the GitHub Repository variables and aws-demo approval gate to configure."
   value       = <<-EOT
-    GitHub Repo -> Settings -> Environments -> aws-demo -> Environment variables:
+    1. GitHub Repo -> Settings -> Secrets and variables -> Actions -> Variables (Repository variables):
       AWS_DEPLOY_ROLE_ARN = ${aws_iam_role.github_deploy.arn}
       TF_STATE_BUCKET     = ${aws_s3_bucket.tfstate.id}
       ADMIN_CIDR          = <YOUR_PUBLIC_IP>/32
+    2. GitHub Repo -> Settings -> Environments -> aws-demo -> Enable Required reviewers.
   EOT
 }

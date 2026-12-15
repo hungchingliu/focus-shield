@@ -60,8 +60,9 @@ This provisions two permanent `\$0/mo` resources that survive demo teardowns:
 - `focus-shield-tfstate-<account_id>` (versioned, AES256-encrypted S3 remote state bucket)
 - `focus-shield-github-deploy-role` (keyless GitHub OIDC role scoped strictly to `hungchingliu/focus-shield`)
 
-### Configure the `aws-demo` GitHub Environment
-In `https://github.com/hungchingliu/focus-shield` → **Settings → Environments → New environment** → create **`aws-demo`** (optionally add yourself under **Required reviewers**), and set 3 **Environment variables**:
+### Configure GitHub Variables & Approval Gate (`aws-demo`)
+In `https://github.com/hungchingliu/focus-shield`:
+1. Go to **Settings → Secrets and variables → Actions → Variables tab** → add 3 **Repository variables** (shared by both the un-gated `1. Plan Infrastructure` job and the approval-gated `2. Apply Infrastructure` / `3. Deploy Containers` jobs):
 
 | Variable | Value |
 | :--- | :--- |
@@ -69,12 +70,14 @@ In `https://github.com/hungchingliu/focus-shield` → **Settings → Environment
 | `TF_STATE_BUCKET` | Output `tf_state_bucket` from bootstrap |
 | `ADMIN_CIDR` | `<YOUR_PUBLIC_IP>/32` (from `curl -s https://checkip.amazonaws.com`) |
 
-### Run Deployments & Teardown from GitHub Actions
+2. Go to **Settings → Environments → `aws-demo`** → enable **Required reviewers** (add `hungchingliu`) → **Save protection rules**.
+
+### Run 2-Stage Plan → Review → Approve → Deploy from GitHub Actions
 Go to **Actions → Deploy FocusShield to AWS → Run workflow**:
-- **`action: plan`** *(default)* — Safely preview Terraform changes with zero spend.
-- **`action: up`** — Job 1 (`provision-infra`) creates AWS resources (`m7i-flex.large` default for AWS Free Plan, `enable_budget: false`); Job 2 (`deploy-helm`) deploys all 8 containers via AWS SSM + `helm upgrade --atomic`, seeds all 5 mock sources, triggers Airflow, and posts clickable **Web UI / Swagger / Grafana URLs** in the Job Summary.
-- **`action: deploy-app`** — Skips Terraform completely and rolls out a new container `image_tag` (e.g., `sha-<short>`) via Helm only.
-- **`action: down`** — Runs `terraform destroy` to clean up all ephemeral AWS resources back to **\$0.00/mo**.
+- **`action: plan`** *(default)* — Runs `1. Plan Infrastructure` only (zero spend) and prints the diff to the Job Summary.
+- **`action: up`** — Runs `1. Plan Infrastructure` → **pauses for your review & Approve button on `aws-demo`** → `2. Apply Infrastructure` applies that exact saved `tfplan` → `3. Deploy Containers & Helm` rolls out all 8 containers via AWS SSM + `helm upgrade --atomic`, seeds all 5 mock sources, triggers Airflow, and posts clickable **Web UI / Swagger / Grafana URLs** in the Job Summary.
+- **`action: deploy-app`** — Skips Terraform completely and rolls out a new container `image_tag` (e.g., `sha-<short>`) via Helm only (after `aws-demo` approval).
+- **`action: down`** — Generates a Terraform destroy plan → **pauses for your review & Approve button** → destroys all ephemeral AWS resources back to **\$0.00/mo**.
 
 ---
 

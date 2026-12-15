@@ -14,21 +14,25 @@ Expand **FocusShield** from a 1-source pipeline into a production-style, observa
 ```mermaid
 flowchart LR
     subgraph Sources["5 Mock Sources (services/generator --source all)"]
-        S1["ios-screentime-mock<br/>(Intervals)"]
-        S2["macos-window-mock<br/>(Intervals)"]
-        S3["browser-ext-mock<br/>(Intervals)"]
-        S4["chat-ping-mock<br/>(Raw Pings)"]
-        S5["calendar-mock<br/>(Intervals)"]
+        Src1["ios-screentime-mock (Intervals)"]
+        Src2["macos-window-mock (Intervals)"]
+        Src3["browser-ext-mock (Intervals)"]
+        Src4["chat-ping-mock (Raw Pings)"]
+        Src5["calendar-mock (Intervals)"]
     end
 
-    Sources -->|".jsonl.gz"| S3["S3 raw/&lt;source&gt;/dt=..."]
-    S3 --> SQS["SQS Main Queue"]
+    Src1 -->|".jsonl.gz"| S3Bucket["S3: raw/source/dt=YYYY-MM-DD"]
+    Src2 -->|".jsonl.gz"| S3Bucket
+    Src3 -->|".jsonl.gz"| S3Bucket
+    Src4 -->|".jsonl.gz"| S3Bucket
+    Src5 -->|".jsonl.gz"| S3Bucket
+    S3Bucket --> SQS["SQS Main Queue"]
     SQS -.->|"3 failures (corrupt gzip)"| DLQ["SQS DLQ"]
-    SQS --> ETL["ETL Worker<br/>(Ping Adapter + Validate + Split)"]
+    SQS --> ETL["ETL Worker (Ping Adapter, Validate, Split)"]
     ETL --> CH[("ClickHouse FINAL")]
-    ETL -.->|"/metrics :9101<br/>(batches, records, dlq, sqs depth)"| Prom["Prometheus :9090<br/>+ Alert Rules"]
+    ETL -.->|"/metrics :9101 (batches, records, dlq, sqs depth)"| Prom["Prometheus :9090 + Alert Rules"]
     API["FastAPI :8000"] -.->|"/metrics :8000"| Prom
-    Prom --> Graf["Grafana Ops :3001<br/>(Auto-Provisioned Dashboard)"]
+    Prom --> Graf["Grafana Ops :3001 (Auto-Provisioned Dashboard)"]
 ```
 
 ---

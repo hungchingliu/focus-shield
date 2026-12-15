@@ -36,7 +36,7 @@ Measured via `docker stats` on the FocusShield stack (excluding LocalStack, whic
 2. **Terraform >= 1.6**:
    - `brew install terraform` (verified with `terraform v1.14.0`).
 3. **Container Images in GHCR**:
-   - Push `main` to GitHub so `.github/workflows/ci.yml` publishes multi-arch (`linux/amd64,linux/arm64`) images to `ghcr.io/<your-github-username>/focus-shield-*`.
+   - Push `main` to GitHub so `.github/workflows/ci.yml` publishes multi-arch (`linux/amd64,linux/arm64`) images to `ghcr.io/hungchingliu/focus-shield-*`.
    - Ensure the 5 packages (`focus-shield-etl-worker`, `focus-shield-api`, `focus-shield-airflow`, `focus-shield-web-ui`, `focus-shield-generator`) are set to **Public** in GitHub Packages (or add an `imagePullSecrets` token if keeping them private).
 
 ---
@@ -50,7 +50,7 @@ cp infra/terraform/terraform.tfvars.example infra/terraform/terraform.tfvars
 Edit `infra/terraform/terraform.tfvars` (gitignored):
 - Set `admin_cidr = "<YOUR_PUBLIC_IP>/32"` (find yours via `curl -s https://checkip.amazonaws.com`).
 - Set `budget_alert_email = "you@example.com"`.
-- Set `ghcr_owner = "<your-github-username>"`.
+- Set `ghcr_owner = "hungchingliu"`.
 
 ### Step 2: Provision AWS Infrastructure
 ```bash
@@ -84,14 +84,14 @@ source /etc/focus-shield/aws-env.sh
 kubectl get nodes
 
 # Clone the repository (or copy infra/helm/focus-shield)
-git clone https://github.com/<your-github-username>/focus-shield.git /opt/focus-shield
+git clone https://github.com/hungchingliu/focus-shield.git /opt/focus-shield
 cd /opt/focus-shield
 
 # Deploy all 8 services using the Helm chart (uses EC2 IAM IMDSv2 — zero static AWS keys!)
 helm upgrade --install focus-shield infra/helm/focus-shield \
   -n focus-shield --create-namespace \
   -f infra/helm/focus-shield/values-aws-demo.yaml \
-  --set global.imageRegistry=ghcr.io/<your-github-username> \
+  --set global.imageRegistry=ghcr.io/hungchingliu \
   --set aws.region="$AWS_REGION" \
   --set aws.s3Bucket="$S3_BUCKET" \
   --set aws.sqsQueueName="$SQS_QUEUE_NAME" \
@@ -108,7 +108,7 @@ Once all pods show `Running` / `1/1 Ready`:
 helm upgrade --install focus-shield infra/helm/focus-shield \
   -n focus-shield \
   -f infra/helm/focus-shield/values-aws-demo.yaml \
-  --set global.imageRegistry=ghcr.io/<your-github-username> \
+  --set global.imageRegistry=ghcr.io/hungchingliu \
   --set aws.region="$AWS_REGION" \
   --set aws.s3Bucket="$S3_BUCKET" \
   --set generatorJob.enabled=true

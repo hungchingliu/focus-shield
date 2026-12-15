@@ -21,8 +21,8 @@ budget_limit_usd   = 5
 budget_alert_email = "you@example.com"
 
 # Your GitHub username/org hosting ghcr.io/<owner>/focus-shield-* images.
-ghcr_owner = "your-github-username"
+ghcr_owner = "hungchingliu"
 
 # Optional: enable keyless GitHub Actions OIDC role.
 enable_github_oidc = false
-github_repo        = "your-github-username/focus-shield"
+github_repo        = "hungchingliu/focus-shield"

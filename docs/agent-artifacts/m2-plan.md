@@ -14,11 +14,11 @@ Complete the analytical serving layer of **FocusShield** end-to-end on top of th
 
 ```mermaid
 flowchart LR
-    CH[("ClickHouse<br/>raw_activity_events (FINAL)")] -->|"1. Extract daily rollups"| AF["Airflow DAG<br/>daily_screentime_rollup"]
-    AF -->|"2. Transactional Upsert<br/>3. Quality Check"| PG[("PostgreSQL 16<br/>daily_*_summary")]
-    PG -->|"Trends & Breakdowns"| API["FastAPI<br/>services/api (:8000)"]
+    CH[("ClickHouse: raw_activity_events (FINAL)")] -->|"1. Extract daily rollups"| AF["Airflow DAG: daily_screentime_rollup"]
+    AF -->|"2. Transactional Upsert & 3. Quality Check"| PG[("PostgreSQL 16: daily_*_summary")]
+    PG -->|"Trends & Breakdowns"| API["FastAPI: services/api (:8000)"]
     CH -->|"Raw Interval Drill-down"| API
-    API -->|"REST JSON (/v1/*)"| UI["React Web UI<br/>services/web-ui (:3000 / :5173)"]
+    API -->|"REST JSON (/v1/*)"| UI["React Web UI: services/web-ui (:3000 / :5173)"]
 ```
 
 ---

@@ -1,7 +1,8 @@
 # FocusShield — Technical Specification (`SPEC.md`)
 
-> **Status**: Active (M0 Baseline)
+> **Status**: Complete (M0–M5 Delivered)
 > **Scope**: End-to-end Screen Time DataHub demonstrating an event-driven AWS + Open-Source OLAP/RDB/Airflow/FastAPI/React architecture with full observability, IaC (Terraform + Helm), and CI/CD.
+> **Companion Docs**: [`README.md`](../README.md) · [`docs/RUNBOOK.md`](RUNBOOK.md) · [`docs/INTERVIEW_WALKTHROUGH.md`](INTERVIEW_WALKTHROUGH.md)
 
 ---
 
@@ -11,16 +12,16 @@ FocusShield is an Apple Screen Time–style datahub built to mirror an enterpris
 
 ```mermaid
 flowchart LR
-    Gen["Log Generator<br/>(services/generator)"] -->|"Upload .jsonl.gz"| S3["S3 Bucket<br/>focus-shield-raw-logs"]
-    S3 -->|"ObjectCreated"| SQS["SQS Queue<br/>focus-shield-ingest-queue"]
-    SQS -.->|"After 3 failures"| DLQ["SQS DLQ<br/>focus-shield-ingest-dlq"]
-    SQS -->|"Poll, Validate, Split"| ETL["ETL Worker<br/>(services/etl-worker)"]
-    ETL -->|"Batch Insert"| CH[("ClickHouse<br/>focus_shield.raw_activity_events")]
-    Airflow["Airflow Daily DAG<br/>(daily_screentime_rollup)"] -->|"1. OLAP Rollup (FINAL)"| CH
-    Airflow -->|"2. Idempotent Upsert"| PG[("PostgreSQL<br/>focus_shield")]
-    API["FastAPI Service<br/>(services/api)"] -->|"Trends & Summaries"| PG
+    Gen["Log Generator (services/generator)"] -->|"Upload .jsonl.gz"| S3["S3 Bucket: focus-shield-raw-logs"]
+    S3 -->|"ObjectCreated"| SQS["SQS Queue: focus-shield-ingest-queue"]
+    SQS -.->|"After 3 failures"| DLQ["SQS DLQ: focus-shield-ingest-dlq"]
+    SQS -->|"Poll, Validate, Split"| ETL["ETL Worker (services/etl-worker)"]
+    ETL -->|"Batch Insert"| CH[("ClickHouse: focus_shield.raw_activity_events")]
+    Airflow["Airflow Daily DAG (daily_screentime_rollup)"] -->|"1. OLAP Rollup (FINAL)"| CH
+    Airflow -->|"2. Idempotent Upsert"| PG[("PostgreSQL: focus_shield")]
+    API["FastAPI Service (services/api)"] -->|"Trends & Summaries"| PG
     API -->|"Deep Raw Drill-down"| CH
-    UI["React Web UI<br/>(services/web-ui)"] -->|"REST JSON"| API
+    UI["React Web UI (services/web-ui)"] -->|"REST JSON"| API
 
     subgraph Obs["Observability Plane"]
         Prom["Prometheus"]

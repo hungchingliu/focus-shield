@@ -1,5 +1,5 @@
 global:
-  imageRegistry: ghcr.io/your-github-username
+  imageRegistry: ghcr.io/hungchingliu
   imageTag: latest
   imagePullPolicy: IfNotPresent
 

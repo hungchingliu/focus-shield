@@ -101,5 +101,5 @@ variable "existing_github_oidc_provider_arn" {
 variable "ghcr_owner" {
   description = "GitHub username or organization hosting ghcr.io/<owner>/focus-shield-* images (used in helm_install_command output)."
   type        = string
-  default     = "your-github-username"
+  default     = "hungchingliu"
 }

@@ -1,4 +1,6 @@
 resource "aws_budgets_budget" "monthly_cap" {
+  count = var.enable_budget ? 1 : 0
+
   name         = "focus-shield-monthly-budget"
   budget_type  = "COST"
   limit_amount = tostring(var.budget_limit_usd)

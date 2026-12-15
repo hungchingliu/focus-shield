@@ -40,13 +40,13 @@ variable "sqs_max_receive_count" {
 }
 
 variable "instance_type" {
-  description = "EC2 Graviton ARM64 instance type for single-node k3s (t4g.large recommended for 8 GiB RAM headroom; t4g.medium is ultra-budget)."
+  description = "EC2 instance type for single-node k3s (t4g.large recommended for Paid Plan; m7i-flex.large is 2 vCPU / 8 GiB and eligible on the AWS Free Plan without upgrading)."
   type        = string
   default     = "t4g.large"
 
   validation {
-    condition     = contains(["t4g.medium", "t4g.large", "t4g.xlarge"], var.instance_type)
-    error_message = "instance_type must be one of: t4g.medium, t4g.large, t4g.xlarge."
+    condition     = contains(["m7i-flex.large", "c7i-flex.large", "t4g.medium", "t4g.large", "t4g.xlarge"], var.instance_type)
+    error_message = "instance_type must be one of: m7i-flex.large, c7i-flex.large, t4g.medium, t4g.large, t4g.xlarge."
   }
 }
 
@@ -66,6 +66,12 @@ variable "ssh_key_name" {
   description = "Optional EC2 SSH key pair name. Leave empty to use AWS SSM Session Manager without opening port 22."
   type        = string
   default     = ""
+}
+
+variable "enable_budget" {
+  description = "Create a Terraform-managed monthly AWS Budget (set false on AWS Free Plan if IAM Billing access is not enabled and you manage your budget in the Root console)."
+  type        = bool
+  default     = true
 }
 
 variable "budget_limit_usd" {

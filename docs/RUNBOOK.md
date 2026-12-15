@@ -9,8 +9,9 @@ This runbook documents how to spin up the full **FocusShield Screen Time DataHub
 | Mode | AWS Components Running | Est. Hourly Cost | 2-Hour Demo Cost | Idle / Post-Teardown |
 | :--- | :--- | ---: | ---: | ---: |
 | **Local Dev** (`make up`) | Docker Compose + LocalStack (9 containers) | \$0.000 / hr | \$0.00 | \$0.00 / mo |
-| **AWS Demo (Default: `t4g.large`)** | 1× EC2 Graviton `t4g.large` (2 vCPU / 8 GiB) + 30 GiB `gp3` + S3 (7-day expiry) + SQS/DLQ | ~\$0.071 / hr | **~\$0.14** | **\$0.00 / mo** after `make aws-down` |
-| **AWS Ultra-Budget (`t4g.medium`)** | 1× EC2 Graviton `t4g.medium` (2 vCPU / 4 GiB) + 30 GiB `gp3` + S3 + SQS/DLQ | ~\$0.037 / hr | **~\$0.07** | **\$0.00 / mo** after `make aws-down` |
+| **AWS Free Plan (`m7i-flex.large`)** | 1× EC2 `m7i-flex.large` (`amd64`, 2 vCPU / 8 GiB) + 30 GiB `gp3` + S3 + SQS/DLQ | Free Plan credits | **\$0.00 out-of-pocket** | **\$0.00 / mo** after `make aws-down` |
+| **AWS Demo (Paid: `t4g.large`)** | 1× EC2 Graviton `t4g.large` (`arm64`, 2 vCPU / 8 GiB) + 30 GiB `gp3` + S3 (7-day expiry) + SQS/DLQ | ~\$0.071 / hr | **~\$0.14** | **\$0.00 / mo** after `make aws-down` |
+| **AWS Ultra-Budget (`t4g.medium`)** | 1× EC2 Graviton `t4g.medium` (`arm64`, 2 vCPU / 4 GiB) + 30 GiB `gp3` + S3 + SQS/DLQ | ~\$0.037 / hr | **~\$0.07** | **\$0.00 / mo** after `make aws-down` |
 
 ### Why `t4g.large` Is the Default (Measured Container RSS)
 Measured via `docker stats` on the FocusShield stack (excluding LocalStack, which is replaced by managed AWS S3/SQS):
@@ -51,6 +52,7 @@ Edit `infra/terraform/terraform.tfvars` (gitignored):
 - Set `admin_cidr = "<YOUR_PUBLIC_IP>/32"` (find yours via `curl -s https://checkip.amazonaws.com`).
 - Set `budget_alert_email = "you@example.com"`.
 - Set `ghcr_owner = "hungchingliu"`.
+- **If using an AWS Free Plan account (no Paid Plan upgrade)**: also set `instance_type = "m7i-flex.large"` (2 vCPU / 8 GiB `amd64`, Free Plan eligible) and `enable_budget = false` (relying on your Root console \$5 budget).
 
 ### Step 2: Provision AWS Infrastructure
 ```bash

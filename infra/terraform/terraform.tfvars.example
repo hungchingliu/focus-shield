@@ -6,8 +6,10 @@ environment = "demo"
 # Leave empty to auto-generate globally unique `focus-shield-raw-logs-<aws-account-id>`.
 s3_bucket_name = ""
 
-# Recommended: t4g.large (8 GiB RAM, ~$0.067/hr) for zero OOM risk with Airflow + ClickHouse.
-# Ultra-budget option: t4g.medium (4 GiB RAM, ~$0.034/hr).
+# Instance sizing (auto-selects arm64 for t4g.* and amd64 for m7i-flex/c7i-flex):
+# - AWS Free Plan (no Paid Plan upgrade needed): instance_type = "m7i-flex.large" (2 vCPU / 8 GiB)
+# - Paid Plan (lowest hourly rate):             instance_type = "t4g.large"      (2 vCPU / 8 GiB, ~$0.067/hr)
+# - Ultra-budget option:                        instance_type = "t4g.medium"     (2 vCPU / 4 GiB, ~$0.034/hr)
 instance_type = "t4g.large"
 
 # Restrict HTTP access to your own public IP (find via `curl -s https://checkip.amazonaws.com`).
@@ -17,6 +19,8 @@ admin_cidr = "YOUR_PUBLIC_IP/32"
 ssh_key_name = ""
 
 # Monthly AWS Budgets alert threshold (USD) and email recipient.
+# Set enable_budget = false on AWS Free Plan if IAM Billing access is not activated (use a Root console budget instead).
+enable_budget      = true
 budget_limit_usd   = 5
 budget_alert_email = "you@example.com"
 

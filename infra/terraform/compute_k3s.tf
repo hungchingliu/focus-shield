@@ -9,13 +9,18 @@ data "aws_subnets" "default" {
   }
 }
 
-data "aws_ami" "ubuntu_arm64" {
+locals {
+  is_arm64        = startswith(var.instance_type, "t4g.")
+  ubuntu_ami_arch = local.is_arm64 ? "arm64" : "amd64"
+}
+
+data "aws_ami" "ubuntu" {
   most_recent = true
   owners      = ["099720109947"] # Canonical
 
   filter {
     name   = "name"
-    values = ["ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-arm64-server-*"]
+    values = ["ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-${local.ubuntu_ami_arch}-server-*"]
   }
 
   filter {
@@ -66,7 +71,7 @@ resource "aws_security_group" "k3s_node" {
 }
 
 resource "aws_instance" "k3s_node" {
-  ami                         = data.aws_ami.ubuntu_arm64.id
+  ami                         = data.aws_ami.ubuntu.id
   instance_type               = var.instance_type
   subnet_id                   = data.aws_subnets.default.ids[0]
   vpc_security_group_ids      = [aws_security_group.k3s_node.id]

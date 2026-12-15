@@ -1,5 +1,8 @@
 locals {
   account_id = data.aws_caller_identity.current.account_id
+  repo_parts = split("/", var.github_repo)
+  repo_owner = local.repo_parts[0]
+  repo_name  = local.repo_parts[1]
   resolved_state_bucket = (
     var.state_bucket_name != ""
     ? var.state_bucket_name
@@ -91,11 +94,13 @@ data "aws_iam_policy_document" "github_deploy_assume" {
     }
 
     condition {
-      test     = "StringEquals"
+      test     = "StringLike"
       variable = "token.actions.githubusercontent.com:sub"
       values = [
-        "repo:${var.github_repo}:environment:${var.github_environment}",
-        "repo:${var.github_repo}:ref:refs/heads/main",
+        "repo:${local.repo_owner}/${local.repo_name}:environment:${var.github_environment}",
+        "repo:${local.repo_owner}@*/${local.repo_name}@*:environment:${var.github_environment}",
+        "repo:${local.repo_owner}/${local.repo_name}:ref:refs/heads/main",
+        "repo:${local.repo_owner}@*/${local.repo_name}@*:ref:refs/heads/main",
       ]
     }
   }

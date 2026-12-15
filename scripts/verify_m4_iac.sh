@@ -28,12 +28,16 @@ run_helm() {
   fi
 }
 
-echo "==> [1/5] Verifying Terraform formatting and configuration (${TF_DIR})"
+echo "==> [1/5] Verifying Terraform formatting and configuration (${TF_DIR} + bootstrap)"
 terraform -chdir="${TF_DIR}" fmt -check -recursive
 if [[ ! -d "${TF_DIR}/.terraform" ]]; then
   terraform -chdir="${TF_DIR}" init -backend=false -input=false
 fi
 terraform -chdir="${TF_DIR}" validate
+if [[ ! -d "${TF_DIR}/bootstrap/.terraform" ]]; then
+  terraform -chdir="${TF_DIR}/bootstrap" init -backend=false -input=false
+fi
+terraform -chdir="${TF_DIR}/bootstrap" validate
 
 echo "==> [2/5] Verifying Grafana dashboard & Prometheus alert parity between local and Helm chart"
 diff -u infra/local/grafana/dashboards/focus-shield-ops.json "${HELM_CHART}/files/focus-shield-ops.json"
@@ -86,15 +90,24 @@ assert not missing, f"Missing expected Kubernetes manifests: {sorted(missing)}"
 print(f"Validated {len(docs)} rendered Kubernetes manifests successfully.")
 PY
 
-echo "==> [5/5] Validating GitHub Actions CI workflow YAML syntax"
-"$PYTHON_BIN" - .github/workflows/ci.yml <<'PY'
+echo "==> [5/5] Validating GitHub Actions CI & CD workflow YAML syntax"
+"$PYTHON_BIN" - .github/workflows/ci.yml .github/workflows/deploy-aws.yml <<'PY'
 import sys
 import yaml
 
 with open(sys.argv[1], encoding="utf-8") as fh:
-    data = yaml.safe_load(fh)
-assert "jobs" in data and len(data["jobs"]) == 5, f"Expected 5 CI jobs, found {list(data.get('jobs', {}))}"
-print(f"Validated GitHub Actions workflow with jobs: {', '.join(data['jobs'].keys())}")
+    ci = yaml.safe_load(fh)
+assert "jobs" in ci and len(ci["jobs"]) == 5, f"Expected 5 CI jobs, found {list(ci.get('jobs', {}))}"
+
+with open(sys.argv[2], encoding="utf-8") as fh:
+    cd = yaml.safe_load(fh)
+assert set(cd.get("jobs", {}).keys()) == {"provision-infra", "deploy-helm"}, (
+    f"Unexpected CD jobs: {list(cd.get('jobs', {}))}"
+)
+print(
+    f"Validated CI ({', '.join(ci['jobs'].keys())}) and "
+    f"CD ({', '.join(cd['jobs'].keys())}) workflows."
+)
 PY
 
 echo "PASS: M4 Terraform, Helm chart, Kubernetes manifests, and CI workflow validated."

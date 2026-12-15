@@ -161,7 +161,9 @@ For AWS `us-east-1` deployment (`make aws-up` / `make aws-down`), see the step-b
 
 ```text
 focus-shield/
-├── .github/workflows/ci.yml      # 5-job CI/CD: Python, React, Terraform, Helm+kubeconform, multi-arch GHCR
+├── .github/workflows/
+│   ├── ci.yml                    # 5-job CI: Python, React, Terraform, Helm+kubeconform, multi-arch GHCR
+│   └── deploy-aws.yml            # Enterprise CD: OIDC + S3 lockfile Terraform + keyless SSM Helm deploy
 ├── .agents/skills/devlog-commit/ # Antigravity milestone closeout & artifact archiving skill
 ├── AGENTS.md                     # Repo boundaries, naming conventions & verification gates
 ├── Makefile                      # Unified dev, verify-m1..m4, aws-up & aws-down commands
@@ -175,12 +177,12 @@ focus-shield/
 │   └── web-ui/                   # Vite + React 18 + TypeScript + Recharts + Tailwind CSS + nginx
 ├── infra/
 │   ├── local/                    # 9-service Docker Compose, LocalStack init, DDLs, Prometheus & Grafana
-│   ├── terraform/                # AWS us-east-1 IaC (S3, SQS/DLQ, IAM/OIDC, Graviton k3s, $5 Budget)
+│   ├── terraform/                # AWS us-east-1 IaC (bootstrap OIDC/state + ephemeral S3/SQS/k3s stack)
 │   └── helm/focus-shield/        # Self-contained Helm v3 chart deploying all 8 cloud workloads on k3s
 ├── scripts/                      # Executable milestone verification gates (verify_m1..m4)
 └── docs/
     ├── SPEC.md                   # Authoritative architecture, schemas, API & observability spec
-    ├── RUNBOOK.md                # Cost-controlled AWS bring-up, teardown & troubleshooting runbook
+    ├── RUNBOOK.md                # GitHub Actions CD bootstrap + cost-controlled AWS bring-up/teardown
     ├── INTERVIEW_WALKTHROUGH.md  # 10-minute live demo script & senior system-design Q&A guide
     ├── adr/                      # Architecture Decision Records (ADR-0001, ADR-0002)
     ├── devlog/                   # Structured milestone engineering logs (M0-M5)

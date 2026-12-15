@@ -73,11 +73,17 @@ jobs:
       - name: Terraform format check
         run: terraform -chdir=infra/terraform fmt -check -recursive
 
-      - name: Terraform init (no backend)
+      - name: Terraform init (demo stack, no backend)
         run: terraform -chdir=infra/terraform init -backend=false
 
-      - name: Terraform validate
+      - name: Terraform validate (demo stack)
         run: terraform -chdir=infra/terraform validate
+
+      - name: Terraform init (bootstrap module, no backend)
+        run: terraform -chdir=infra/terraform/bootstrap init -backend=false
+
+      - name: Terraform validate (bootstrap module)
+        run: terraform -chdir=infra/terraform/bootstrap validate
 
   helm-validate:
     name: Helm Lint, Render & K8s Schema Check

@@ -1,0 +1,320 @@
+name: Deploy FocusShield to AWS
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Deployment action (plan = preview, up = provision + deploy, deploy-app = Helm only, down = destroy to $0)"
+        type: choice
+        required: true
+        default: plan
+        options:
+          - plan
+          - up
+          - deploy-app
+          - down
+      instance_type:
+        description: "EC2 instance type (m7i-flex.large = Free Plan 8 GiB; t4g.large = Paid Plan 8 GiB)"
+        type: choice
+        required: true
+        default: m7i-flex.large
+        options:
+          - m7i-flex.large
+          - t4g.large
+          - t4g.medium
+      enable_budget:
+        description: "Create Terraform-managed $5 AWS Budget (keep false on AWS Free Plan if using Root console budget)"
+        type: boolean
+        required: true
+        default: false
+      seed_mock_data:
+        description: "Seed all 5 mock sources into AWS S3 & trigger Airflow daily rollup after Helm deploy"
+        type: boolean
+        required: true
+        default: true
+      image_tag:
+        description: "GHCR container image tag to deploy (latest or immutable sha-<short>)"
+        type: string
+        required: true
+        default: latest
+
+# Enterprise safety rule: NEVER cancel an in-flight Terraform apply/destroy.
+concurrency:
+  group: focus-shield-aws-demo
+  cancel-in-progress: false
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  provision-infra:
+    name: "1. Infrastructure (Terraform)"
+    runs-on: ubuntu-latest
+    environment: aws-demo
+    outputs:
+      ec2_instance_id: ${{ steps.tf_outputs.outputs.ec2_instance_id }}
+      ec2_public_ip: ${{ steps.tf_outputs.outputs.ec2_public_ip }}
+      s3_bucket_name: ${{ steps.tf_outputs.outputs.s3_bucket_name }}
+      sqs_queue_name: ${{ steps.tf_outputs.outputs.sqs_queue_name }}
+      sqs_dlq_name: ${{ steps.tf_outputs.outputs.sqs_dlq_name }}
+      aws_region: ${{ steps.tf_outputs.outputs.aws_region }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify required GitHub Environment variables
+        run: |
+          if [ -z "${{ vars.AWS_DEPLOY_ROLE_ARN }}" ] || [ -z "${{ vars.TF_STATE_BUCKET }}" ]; then
+            echo "::error::Missing AWS_DEPLOY_ROLE_ARN or TF_STATE_BUCKET in GitHub Environment 'aws-demo'. Run infra/terraform/bootstrap first (see docs/RUNBOOK.md)."
+            exit 1
+          fi
+
+      - name: Configure AWS credentials via keyless OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.14.0"
+
+      - name: Configure S3 remote state backend with native lockfile
+        run: |
+          cat <<EOF > infra/terraform/backend_override.tf
+          terraform {
+            backend "s3" {
+              bucket       = "${{ vars.TF_STATE_BUCKET }}"
+              key          = "demo/terraform.tfstate"
+              region       = "us-east-1"
+              encrypt      = true
+              use_lockfile = true
+            }
+          }
+          EOF
+
+      - name: Terraform init
+        run: terraform -chdir=infra/terraform init -input=false
+
+      - name: Terraform plan
+        if: inputs.action == 'plan'
+        env:
+          TF_VAR_instance_type: ${{ inputs.instance_type }}
+          TF_VAR_enable_budget: ${{ inputs.enable_budget }}
+          TF_VAR_admin_cidr: ${{ vars.ADMIN_CIDR || '0.0.0.0/0' }}
+          TF_VAR_budget_alert_email: ${{ vars.BUDGET_ALERT_EMAIL || '' }}
+          TF_VAR_ghcr_owner: ${{ github.repository_owner }}
+        run: |
+          terraform -chdir=infra/terraform plan -no-color -input=false
+          {
+            echo "## FocusShield Terraform Plan Complete"
+            echo "- **Instance Type**: \`${{ inputs.instance_type }}\`"
+            echo "- **Enable Budget**: \`${{ inputs.enable_budget }}\`"
+            echo "- Review the plan output in the job log, then re-run with \`action: up\` to provision."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Terraform apply (provision AWS resources)
+        if: inputs.action == 'up'
+        env:
+          TF_VAR_instance_type: ${{ inputs.instance_type }}
+          TF_VAR_enable_budget: ${{ inputs.enable_budget }}
+          TF_VAR_admin_cidr: ${{ vars.ADMIN_CIDR || '0.0.0.0/0' }}
+          TF_VAR_budget_alert_email: ${{ vars.BUDGET_ALERT_EMAIL || '' }}
+          TF_VAR_ghcr_owner: ${{ github.repository_owner }}
+        run: terraform -chdir=infra/terraform apply -auto-approve -no-color -input=false
+
+      - name: Terraform destroy (teardown AWS resources to $0)
+        if: inputs.action == 'down'
+        env:
+          TF_VAR_instance_type: ${{ inputs.instance_type }}
+          TF_VAR_enable_budget: ${{ inputs.enable_budget }}
+          TF_VAR_admin_cidr: ${{ vars.ADMIN_CIDR || '0.0.0.0/0' }}
+          TF_VAR_budget_alert_email: ${{ vars.BUDGET_ALERT_EMAIL || '' }}
+          TF_VAR_ghcr_owner: ${{ github.repository_owner }}
+        run: |
+          terraform -chdir=infra/terraform destroy -auto-approve -no-color -input=false
+          {
+            echo "## FocusShield AWS Teardown Complete (\$0/mo)"
+            echo "All ephemeral demo resources (EC2, EBS, S3 raw logs, SQS/DLQ, Security Group, IAM instance profile) have been destroyed."
+            echo "Only the permanent \$0/mo bootstrap S3 state bucket and OIDC role remain."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Export Terraform outputs for Helm deployment job
+        id: tf_outputs
+        if: inputs.action == 'up' || inputs.action == 'deploy-app'
+        run: |
+          echo "ec2_instance_id=$(terraform -chdir=infra/terraform output -raw ec2_instance_id)" >> "$GITHUB_OUTPUT"
+          echo "ec2_public_ip=$(terraform -chdir=infra/terraform output -raw ec2_public_ip)" >> "$GITHUB_OUTPUT"
+          echo "s3_bucket_name=$(terraform -chdir=infra/terraform output -raw s3_bucket_name)" >> "$GITHUB_OUTPUT"
+          echo "sqs_queue_name=$(terraform -chdir=infra/terraform output -raw sqs_queue_name)" >> "$GITHUB_OUTPUT"
+          echo "sqs_dlq_name=$(terraform -chdir=infra/terraform output -raw sqs_dlq_name)" >> "$GITHUB_OUTPUT"
+          echo "aws_region=$(terraform -chdir=infra/terraform output -raw aws_region)" >> "$GITHUB_OUTPUT"
+
+  deploy-helm:
+    name: "2. Containers & Helm (via AWS SSM)"
+    needs: [provision-infra]
+    if: inputs.action == 'up' || inputs.action == 'deploy-app'
+    runs-on: ubuntu-latest
+    environment: aws-demo
+    steps:
+      - name: Configure AWS credentials via keyless OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ needs.provision-infra.outputs.aws_region }}
+
+      - name: Wait for EC2 k3s host to register with AWS SSM
+        env:
+          INSTANCE_ID: ${{ needs.provision-infra.outputs.ec2_instance_id }}
+        run: |
+          echo "Waiting for SSM agent on ${INSTANCE_ID}..."
+          for i in $(seq 1 40); do
+            STATUS=$(aws ssm describe-instance-information \
+              --filters "Key=InstanceIds,Values=${INSTANCE_ID}" \
+              --query "InstanceInformationList[0].PingStatus" \
+              --output text 2>/dev/null || echo "None")
+            echo "Attempt ${i}/40: PingStatus=${STATUS}"
+            if [ "${STATUS}" = "Online" ]; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::EC2 instance ${INSTANCE_ID} did not come online in SSM within timeout."
+          exit 1
+
+      - name: Deploy Helm chart (and optional 5-source seed) via AWS SSM
+        env:
+          INSTANCE_ID: ${{ needs.provision-infra.outputs.ec2_instance_id }}
+          AWS_REGION: ${{ needs.provision-infra.outputs.aws_region }}
+          S3_BUCKET: ${{ needs.provision-infra.outputs.s3_bucket_name }}
+          SQS_QUEUE_NAME: ${{ needs.provision-infra.outputs.sqs_queue_name }}
+          SQS_DLQ_NAME: ${{ needs.provision-infra.outputs.sqs_dlq_name }}
+          REPO_URL: https://github.com/${{ github.repository }}.git
+          COMMIT_SHA: ${{ github.sha }}
+          GHCR_OWNER: ${{ github.repository_owner }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+          SEED_MOCK_DATA: ${{ inputs.seed_mock_data }}
+        run: |
+          OWNER_LOWER=$(echo "${GHCR_OWNER}" | tr '[:upper:]' '[:lower:]')
+          cat <<SCRIPT > /tmp/remote_deploy.sh
+          set -euo pipefail
+          export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+
+          # Wait for cloud-init to finish installing k3s and helm
+          for _ in \$(seq 1 60); do
+            if command -v helm >/dev/null 2>&1 && kubectl get nodes 2>/dev/null | grep -q " Ready"; then
+              break
+            fi
+            sleep 5
+          done
+          kubectl get nodes
+
+          # Sync repository at the exact GitHub Actions commit SHA
+          if [ ! -d /opt/focus-shield/.git ]; then
+            git clone "${REPO_URL}" /opt/focus-shield
+          fi
+          cd /opt/focus-shield
+          git fetch --all --prune
+          git checkout -f "${COMMIT_SHA}"
+
+          # Deploy/upgrade all 8 workloads with --atomic rollback safety
+          helm upgrade --install focus-shield infra/helm/focus-shield \
+            -n focus-shield --create-namespace \
+            -f infra/helm/focus-shield/values-aws-demo.yaml \
+            --set global.imageRegistry="ghcr.io/${OWNER_LOWER}" \
+            --set global.imageTag="${IMAGE_TAG}" \
+            --set aws.region="${AWS_REGION}" \
+            --set aws.s3Bucket="${S3_BUCKET}" \
+            --set aws.sqsQueueName="${SQS_QUEUE_NAME}" \
+            --set aws.sqsDlqName="${SQS_DLQ_NAME}" \
+            --set generatorJob.enabled=false \
+            --atomic --timeout 8m
+
+          if [ "${SEED_MOCK_DATA}" = "true" ]; then
+            helm upgrade --install focus-shield infra/helm/focus-shield \
+              -n focus-shield \
+              -f infra/helm/focus-shield/values-aws-demo.yaml \
+              --set global.imageRegistry="ghcr.io/${OWNER_LOWER}" \
+              --set global.imageTag="${IMAGE_TAG}" \
+              --set aws.region="${AWS_REGION}" \
+              --set aws.s3Bucket="${S3_BUCKET}" \
+              --set aws.sqsQueueName="${SQS_QUEUE_NAME}" \
+              --set aws.sqsDlqName="${SQS_DLQ_NAME}" \
+              --set generatorJob.enabled=true \
+              --wait --timeout 5m
+
+            JOB_NAME=\$(kubectl -n focus-shield get jobs -l app.kubernetes.io/component=generator --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[-1].metadata.name}')
+            kubectl -n focus-shield wait --for=condition=complete "job/\${JOB_NAME}" --timeout=180s
+            sleep 20
+
+            TODAY_UTC=\$(date -u +%Y-%m-%d)
+            kubectl -n focus-shield exec deployment/focus-shield-airflow -- \
+              airflow dags trigger daily_screentime_rollup --logical-date "\${TODAY_UTC}T00:15:00Z" || true
+          fi
+
+          kubectl -n focus-shield get pods,svc,ingress
+          SCRIPT
+
+          PARAMS_JSON=$(python3 -c '
+          import json
+          with open("/tmp/remote_deploy.sh", encoding="utf-8") as fh:
+              script = fh.read()
+          print(json.dumps({"commands": [script]}))
+          ')
+
+          CMD_ID=$(aws ssm send-command \
+            --instance-ids "${INSTANCE_ID}" \
+            --document-name "AWS-RunShellScript" \
+            --comment "FocusShield Helm deploy (${COMMIT_SHA})" \
+            --timeout-seconds 900 \
+            --parameters "${PARAMS_JSON}" \
+            --query "Command.CommandId" \
+            --output text)
+          echo "Submitted SSM CommandId: ${CMD_ID}"
+
+          for i in $(seq 1 90); do
+            STATUS=$(aws ssm get-command-invocation \
+              --command-id "${CMD_ID}" \
+              --instance-id "${INSTANCE_ID}" \
+              --query "Status" \
+              --output text 2>/dev/null || echo "Pending")
+            echo "SSM poll ${i}/90: Status=${STATUS}"
+            case "${STATUS}" in
+              Success)
+                aws ssm get-command-invocation \
+                  --command-id "${CMD_ID}" \
+                  --instance-id "${INSTANCE_ID}" \
+                  --query "StandardOutputContent" --output text
+                exit 0
+                ;;
+              Failed|Cancelled|TimedOut|Cancelling)
+                echo "=== SSM STDOUT ==="
+                aws ssm get-command-invocation --command-id "${CMD_ID}" --instance-id "${INSTANCE_ID}" --query "StandardOutputContent" --output text || true
+                echo "=== SSM STDERR ==="
+                aws ssm get-command-invocation --command-id "${CMD_ID}" --instance-id "${INSTANCE_ID}" --query "StandardErrorContent" --output text || true
+                exit 1
+                ;;
+            esac
+            sleep 10
+          done
+          echo "::error::Timed out waiting for SSM Helm deployment command ${CMD_ID}."
+          exit 1
+
+      - name: Publish live demo URLs to GitHub Job Summary
+        run: |
+          IP="${{ needs.provision-infra.outputs.ec2_public_ip }}"
+          INSTANCE_ID="${{ needs.provision-infra.outputs.ec2_instance_id }}"
+          REGION="${{ needs.provision-infra.outputs.aws_region }}"
+          {
+            echo "## FocusShield Live AWS Deployment Ready"
+            echo "| Endpoint | URL |"
+            echo "| :--- | :--- |"
+            echo "| **React Screen Time UI** | http://${IP}/ |"
+            echo "| **FastAPI Swagger UI** | http://${IP}/docs |"
+            echo "| **Grafana Ops Dashboard** | http://${IP}/grafana |"
+            echo ""
+            echo "**SSM Host Shell**: \`aws ssm start-session --region ${REGION} --target ${INSTANCE_ID}\`"
+            echo ""
+            echo "> **Cost Reminder**: When finished demoing, run **Actions -> Deploy FocusShield to AWS -> \`action: down\`** to destroy all billable AWS resources back to **\$0/mo**."
+          } >> "$GITHUB_STEP_SUMMARY"

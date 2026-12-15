@@ -42,7 +42,41 @@ Measured via `docker stats` on the FocusShield stack (excluding LocalStack, whic
 
 ---
 
-## 3. Bring-Up Procedure (`make aws-up`)
+## 3. Enterprise Deployment via GitHub Actions CD (Recommended)
+
+FocusShield includes a dedicated enterprise CD workflow ([`.github/workflows/deploy-aws.yml`](../.github/workflows/deploy-aws.yml)) with **separated infrastructure and container jobs** (`provision-infra` via Terraform + `deploy-helm` via keyless AWS SSM), **keyless GitHub OIDC**, **S3 remote state with native lockfile**, and **non-cancellable concurrency**.
+
+### One-Time Bootstrap (`$0/mo` Permanent Resources)
+Run `infra/terraform/bootstrap/` **once** (either from your Mac with `aws configure`, or directly in **AWS CloudShell** inside the AWS Console so no static AWS keys ever touch your laptop):
+
+```bash
+terraform -chdir=infra/terraform/bootstrap init
+terraform -chdir=infra/terraform/bootstrap apply
+```
+
+This provisions two permanent `\$0/mo` resources that survive demo teardowns:
+- `focus-shield-tfstate-<account_id>` (versioned, AES256-encrypted S3 remote state bucket)
+- `focus-shield-github-deploy-role` (keyless GitHub OIDC role scoped strictly to `hungchingliu/focus-shield`)
+
+### Configure the `aws-demo` GitHub Environment
+In `https://github.com/hungchingliu/focus-shield` → **Settings → Environments → New environment** → create **`aws-demo`** (optionally add yourself under **Required reviewers**), and set 3 **Environment variables**:
+
+| Variable | Value |
+| :--- | :--- |
+| `AWS_DEPLOY_ROLE_ARN` | Output `aws_deploy_role_arn` from bootstrap |
+| `TF_STATE_BUCKET` | Output `tf_state_bucket` from bootstrap |
+| `ADMIN_CIDR` | `<YOUR_PUBLIC_IP>/32` (from `curl -s https://checkip.amazonaws.com`) |
+
+### Run Deployments & Teardown from GitHub Actions
+Go to **Actions → Deploy FocusShield to AWS → Run workflow**:
+- **`action: plan`** *(default)* — Safely preview Terraform changes with zero spend.
+- **`action: up`** — Job 1 (`provision-infra`) creates AWS resources (`m7i-flex.large` default for AWS Free Plan, `enable_budget: false`); Job 2 (`deploy-helm`) deploys all 8 containers via AWS SSM + `helm upgrade --atomic`, seeds all 5 mock sources, triggers Airflow, and posts clickable **Web UI / Swagger / Grafana URLs** in the Job Summary.
+- **`action: deploy-app`** — Skips Terraform completely and rolls out a new container `image_tag` (e.g., `sha-<short>`) via Helm only.
+- **`action: down`** — Runs `terraform destroy` to clean up all ephemeral AWS resources back to **\$0.00/mo**.
+
+---
+
+## 4. Alternative: Local CLI Bring-Up Procedure (`make aws-up`)
 
 ### Step 1: Configure `terraform.tfvars`
 ```bash
@@ -140,7 +174,7 @@ Using `EC2_PUBLIC_IP` from `terraform output`:
 
 ---
 
-## 4. Teardown Procedure (`make aws-down`)
+## 5. Teardown Procedure (`make aws-down`)
 
 Always tear down after your demo so idle AWS spend returns to **\$0.00/month**:
 
@@ -164,7 +198,7 @@ aws sqs list-queues --region us-east-1 --queue-name-prefix focus-shield || echo 
 
 ---
 
-## 5. Troubleshooting
+## 6. Troubleshooting
 
 | Symptom | Likely Cause | Fix |
 | :--- | :--- | :--- |

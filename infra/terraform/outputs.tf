@@ -53,6 +53,11 @@ output "ssm_port_forward_command" {
   value       = "aws ssm start-session --region ${var.aws_region} --target ${aws_instance.k3s_node.id} --document-name AWS-StartPortForwardingSession --parameters '{\"portNumber\":[\"80\"],\"localPortNumber\":[\"8080\"]}'"
 }
 
+output "ssm_airflow_port_forward_command" {
+  description = "Private Ops Plane SSM Port Forwarding command: tunnels http://localhost:8081 -> EC2 Airflow NodePort :30080 (never exposed on :80)."
+  value       = "aws ssm start-session --region ${var.aws_region} --target ${aws_instance.k3s_node.id} --document-name AWS-StartPortForwardingSession --parameters '{\"portNumber\":[\"30080\"],\"localPortNumber\":[\"8081\"]}'"
+}
+
 output "web_ui_url" {
   description = "FocusShield React Web UI URL (via SSM Port Forwarding or public Traefik Ingress)."
   value       = var.admin_cidr == "" ? "http://localhost:8080/" : "http://${aws_instance.k3s_node.public_ip}/"

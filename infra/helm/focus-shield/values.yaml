@@ -68,6 +68,9 @@ etlWorker:
 airflow:
   replicas: 1
   imageName: focus-shield-airflow
+  service:
+    type: ClusterIP
+    nodePort: 30080
   resources:
     requests:
       cpu: 300m

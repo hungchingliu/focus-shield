@@ -118,14 +118,19 @@ With `ADMIN_CIDR` unset (`""`), `focus-shield-k3s-sg` has **zero public inbound 
    ```bash
    aws configure --profile focus-shield   # default region: ap-southeast-2
    ```
-3. **Open the encrypted tunnel**:
+3. **Open the encrypted tunnels**:
    ```bash
+   # App + Observability portals (Traefik :80 -> localhost:8080)
    AWS_PROFILE=focus-shield make aws-tunnel
+
+   # Airflow DAG Ops portal (isolated NodePort :30080 -> localhost:8081, never exposed on :80)
+   AWS_PROFILE=focus-shield make aws-tunnel-airflow
    ```
    Then open locally in your browser:
    - **React Screen Time UI**: `http://localhost:8080/`
    - **FastAPI OpenAPI / Swagger UI**: `http://localhost:8080/docs`
    - **Grafana Operations Dashboard**: `http://localhost:8080/grafana`
+   - **Airflow DAG Ops UI**: `http://localhost:8081/` (`admin` / `admin_demo_change_me`)
 
 ---
 

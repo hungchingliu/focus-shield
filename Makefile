@@ -1,4 +1,4 @@
-.PHONY: help sync lint format test ui-install ui-lint ui-build ui-dev up down logs verify-m1 verify-m2 verify-m3 tf-init tf-validate tf-plan aws-up aws-down aws-tunnel helm-lint verify-m4
+.PHONY: help sync lint format test ui-install ui-lint ui-build ui-dev up down logs verify-m1 verify-m2 verify-m3 tf-init tf-validate tf-plan aws-up aws-down aws-tunnel aws-tunnel-airflow helm-lint verify-m4
 
 COMPOSE_FILE := infra/local/docker-compose.yml
 TF_DIR       := infra/terraform
@@ -83,6 +83,20 @@ aws-tunnel: ## Open zero-ingress SSM Port Forwarding tunnel (http://localhost:80
 	aws ssm start-session --region "$$REGION" --target "$$INSTANCE_ID" \
 	  --document-name AWS-StartPortForwardingSession \
 	  --parameters "{\"portNumber\":[\"80\"],\"localPortNumber\":[\"$$LOCAL_PORT\"]}"
+
+aws-tunnel-airflow: ## Open private Ops Plane SSM tunnel for Airflow UI (http://localhost:8081 -> EC2:30080)
+	@REGION="$${AWS_REGION:-ap-southeast-2}"; \
+	LOCAL_PORT="$${AIRFLOW_LOCAL_PORT:-8081}"; \
+	INSTANCE_ID=$$(aws ec2 describe-instances --region "$$REGION" \
+	  --filters "Name=tag:Name,Values=focus-shield-k3s-node" "Name=instance-state-name,Values=running" \
+	  --query "Reservations[0].Instances[0].InstanceId" --output text); \
+	if [ -z "$$INSTANCE_ID" ] || [ "$$INSTANCE_ID" = "None" ]; then \
+	  echo "No running focus-shield-k3s-node found in $$REGION." >&2; exit 1; \
+	fi; \
+	echo "Opening Airflow Ops SSM tunnel: http://localhost:$$LOCAL_PORT/ -> $$INSTANCE_ID:30080 ($$REGION)"; \
+	aws ssm start-session --region "$$REGION" --target "$$INSTANCE_ID" \
+	  --document-name AWS-StartPortForwardingSession \
+	  --parameters "{\"portNumber\":[\"30080\"],\"localPortNumber\":[\"$$LOCAL_PORT\"]}"
 
 helm-lint: ## Lint and template-check the FocusShield Helm chart
 	helm lint $(HELM_CHART)

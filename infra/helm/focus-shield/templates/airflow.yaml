@@ -5,12 +5,16 @@ metadata:
   labels:
     {{- include "focus-shield.componentLabels" (dict "root" . "component" "airflow") | nindent 4 }}
 spec:
+  type: {{ .Values.airflow.service.type | default "ClusterIP" }}
   selector:
     {{- include "focus-shield.selectorLabels" (dict "root" . "component" "airflow") | nindent 4 }}
   ports:
     - name: http
       port: 8080
       targetPort: 8080
+      {{- if eq (.Values.airflow.service.type | default "ClusterIP") "NodePort" }}
+      nodePort: {{ .Values.airflow.service.nodePort | default 30080 }}
+      {{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment

@@ -19,6 +19,11 @@ ingress:
   className: traefik
   host: ""
 
+airflow:
+  service:
+    type: NodePort
+    nodePort: 30080
+
 grafana:
   anonymousEnabled: true
   rootUrl: "http://localhost:8080/grafana/"

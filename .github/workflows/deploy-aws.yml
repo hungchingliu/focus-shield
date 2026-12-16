@@ -431,6 +431,7 @@ jobs:
             echo "| **React Screen Time UI** | ${WEB_UI_URL} |"
             echo "| **FastAPI Swagger UI** | ${SWAGGER_UI_URL} |"
             echo "| **Grafana Ops Dashboard** | ${GRAFANA_URL} |"
+            echo "| **Airflow DAG Ops UI** *(isolated NodePort :30080)* | \`http://localhost:8081/\` (via \`make aws-tunnel-airflow\`) |"
             echo ""
             echo "**SSM Host Shell**: \`aws ssm start-session --region ${REGION} --target ${INSTANCE_ID}\`"
             echo ""

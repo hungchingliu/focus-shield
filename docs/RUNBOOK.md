@@ -68,16 +68,64 @@ In `https://github.com/hungchingliu/focus-shield`:
 | :--- | :--- |
 | `AWS_DEPLOY_ROLE_ARN` | Output `aws_deploy_role_arn` from bootstrap |
 | `TF_STATE_BUCKET` | Output `tf_state_bucket` from bootstrap |
-| `ADMIN_CIDR` | `<YOUR_PUBLIC_IP>/32` (from `curl -s https://checkip.amazonaws.com`) |
+| `ADMIN_CIDR` *(optional)* | **Leave unset** (or set to `none`) for **zero-ingress SSM Port Forwarding** (recommended). Only set `<YOUR_PUBLIC_IP>/32` if you intentionally want direct public HTTP (`:80`). |
 
 2. Go to **Settings → Environments → `aws-demo`** → enable **Required reviewers** (add `hungchingliu`) → **Save protection rules**.
 
 ### Run 2-Stage Plan → Review → Approve → Deploy from GitHub Actions
 Go to **Actions → Deploy FocusShield to AWS → Run workflow**:
 - **`action: plan`** *(default)* — Runs `1. Plan Infrastructure` only (zero spend) and prints the diff to the Job Summary.
-- **`action: up`** — Runs `1. Plan Infrastructure` → **pauses for your review & Approve button on `aws-demo`** → `2. Apply Infrastructure` applies that exact saved `tfplan` → `3. Deploy Containers & Helm` rolls out all 8 containers via AWS SSM + `helm upgrade --atomic`, seeds all 5 mock sources, triggers Airflow, and posts clickable **Web UI / Swagger / Grafana URLs** in the Job Summary.
+- **`action: up`** — Runs `1. Plan Infrastructure` → **pauses for your review & Approve button on `aws-demo`** → `2. Apply Infra / Load State` applies that exact saved `tfplan` → `3. Deploy Containers & Helm` rolls out all 8 containers via AWS SSM + `helm upgrade --atomic`, seeds all 5 mock sources, triggers Airflow, and posts the SSM Port Forwarding command & portal URLs in the Job Summary.
 - **`action: deploy-app`** — Skips Terraform completely and rolls out a new container `image_tag` (e.g., `sha-<short>`) via Helm only (after `aws-demo` approval).
 - **`action: down`** — Generates a Terraform destroy plan → **pauses for your review & Approve button** → destroys all ephemeral AWS resources back to **\$0.00/mo**.
+
+### Access Live Portals via Zero-Ingress AWS SSM Port Forwarding (Recommended)
+With `ADMIN_CIDR` unset (`""`), `focus-shield-k3s-sg` has **zero public inbound ports** — immune to internet scanners and mobile hotspot IP rotations.
+
+1. **One-time Mac setup**:
+   ```bash
+   brew install awscli
+   brew install --cask session-manager-plugin
+   ```
+2. **One-time least-privilege IAM user (`focus-shield-ssm-operator`)**:
+   In AWS Console → **IAM → Users → Create user** (`focus-shield-ssm-operator`), attach an inline policy granting **only** SSM Port Forwarding + EC2 instance lookup:
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Effect": "Allow",
+         "Action": ["ec2:DescribeInstances"],
+         "Resource": "*"
+       },
+       {
+         "Effect": "Allow",
+         "Action": ["ssm:StartSession"],
+         "Resource": [
+           "arn:aws:ec2:ap-southeast-2:*:instance/*",
+           "arn:aws:ssm:ap-southeast-2::document/AWS-StartPortForwardingSession"
+         ]
+       },
+       {
+         "Effect": "Allow",
+         "Action": ["ssm:TerminateSession", "ssm:ResumeSession"],
+         "Resource": "arn:aws:ssm:ap-southeast-2:*:session/${aws:username}-*"
+       }
+     ]
+   }
+   ```
+   Create an access key for CLI use and configure locally:
+   ```bash
+   aws configure --profile focus-shield   # default region: ap-southeast-2
+   ```
+3. **Open the encrypted tunnel**:
+   ```bash
+   AWS_PROFILE=focus-shield make aws-tunnel
+   ```
+   Then open locally in your browser:
+   - **React Screen Time UI**: `http://localhost:8080/`
+   - **FastAPI OpenAPI / Swagger UI**: `http://localhost:8080/docs`
+   - **Grafana Operations Dashboard**: `http://localhost:8080/grafana`
 
 ---
 

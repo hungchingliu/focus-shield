@@ -38,24 +38,34 @@ output "ec2_public_ip" {
   value       = aws_instance.k3s_node.public_ip
 }
 
+output "ingress_mode" {
+  description = "Active access mode: ssm-port-forward (zero public inbound ports) or public-http."
+  value       = var.admin_cidr == "" ? "ssm-port-forward" : "public-http"
+}
+
 output "ssm_connect_command" {
   description = "AWS Systems Manager Session Manager command to open a shell on the k3s host."
   value       = "aws ssm start-session --region ${var.aws_region} --target ${aws_instance.k3s_node.id}"
 }
 
+output "ssm_port_forward_command" {
+  description = "Zero-ingress AWS SSM Port Forwarding command: tunnels http://localhost:8080 -> EC2 Traefik :80."
+  value       = "aws ssm start-session --region ${var.aws_region} --target ${aws_instance.k3s_node.id} --document-name AWS-StartPortForwardingSession --parameters '{\"portNumber\":[\"80\"],\"localPortNumber\":[\"8080\"]}'"
+}
+
 output "web_ui_url" {
-  description = "FocusShield React Web UI URL (via Traefik Ingress)."
-  value       = "http://${aws_instance.k3s_node.public_ip}/"
+  description = "FocusShield React Web UI URL (via SSM Port Forwarding or public Traefik Ingress)."
+  value       = var.admin_cidr == "" ? "http://localhost:8080/" : "http://${aws_instance.k3s_node.public_ip}/"
 }
 
 output "swagger_ui_url" {
   description = "FocusShield FastAPI OpenAPI / Swagger UI URL."
-  value       = "http://${aws_instance.k3s_node.public_ip}/docs"
+  value       = var.admin_cidr == "" ? "http://localhost:8080/docs" : "http://${aws_instance.k3s_node.public_ip}/docs"
 }
 
 output "grafana_url" {
   description = "FocusShield Grafana Operations Dashboard URL."
-  value       = "http://${aws_instance.k3s_node.public_ip}/grafana"
+  value       = var.admin_cidr == "" ? "http://localhost:8080/grafana" : "http://${aws_instance.k3s_node.public_ip}/grafana"
 }
 
 output "helm_install_command" {

@@ -1,4 +1,4 @@
-.PHONY: help sync lint format test ui-install ui-lint ui-build ui-dev up down logs verify-m1 verify-m2 verify-m3 tf-init tf-validate tf-plan aws-up aws-down helm-lint verify-m4
+.PHONY: help sync lint format test ui-install ui-lint ui-build ui-dev up down logs verify-m1 verify-m2 verify-m3 tf-init tf-validate tf-plan aws-up aws-down aws-tunnel helm-lint verify-m4
 
 COMPOSE_FILE := infra/local/docker-compose.yml
 TF_DIR       := infra/terraform
@@ -66,6 +66,23 @@ aws-up: ## Provision AWS us-east-1 demo stack (S3, SQS/DLQ, IAM, EC2 k3s, $5 bud
 
 aws-down: ## Destroy all AWS demo resources (returns spend to $0/mo)
 	terraform -chdir=$(TF_DIR) destroy
+
+aws-tunnel: ## Open zero-ingress SSM Port Forwarding tunnel (http://localhost:8080 -> EC2:80)
+	@REGION="$${AWS_REGION:-ap-southeast-2}"; \
+	LOCAL_PORT="$${LOCAL_PORT:-8080}"; \
+	INSTANCE_ID=$$(aws ec2 describe-instances --region "$$REGION" \
+	  --filters "Name=tag:Name,Values=focus-shield-k3s-node" "Name=instance-state-name,Values=running" \
+	  --query "Reservations[0].Instances[0].InstanceId" --output text); \
+	if [ -z "$$INSTANCE_ID" ] || [ "$$INSTANCE_ID" = "None" ]; then \
+	  echo "No running focus-shield-k3s-node found in $$REGION." >&2; exit 1; \
+	fi; \
+	echo "Opening SSM tunnel: http://localhost:$$LOCAL_PORT/ -> $$INSTANCE_ID:80 ($$REGION)"; \
+	echo "  Web UI:   http://localhost:$$LOCAL_PORT/"; \
+	echo "  Swagger:  http://localhost:$$LOCAL_PORT/docs"; \
+	echo "  Grafana:  http://localhost:$$LOCAL_PORT/grafana"; \
+	aws ssm start-session --region "$$REGION" --target "$$INSTANCE_ID" \
+	  --document-name AWS-StartPortForwardingSession \
+	  --parameters "{\"portNumber\":[\"80\"],\"localPortNumber\":[\"$$LOCAL_PORT\"]}"
 
 helm-lint: ## Lint and template-check the FocusShield Helm chart
 	helm lint $(HELM_CHART)

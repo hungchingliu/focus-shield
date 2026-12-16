@@ -48,18 +48,21 @@ resource "aws_security_group" "k3s_node" {
   description = "Security group for single-node FocusShield k3s Graviton demo host."
   vpc_id      = data.aws_vpc.default.id
 
-  ingress {
-    description = "Traefik HTTP ingress (Web UI, FastAPI/Swagger, Grafana)"
-    from_port   = 80
-    to_port     = 80
-    protocol    = "tcp"
-    cidr_blocks = [var.admin_cidr]
+  dynamic "ingress" {
+    for_each = var.admin_cidr != "" ? [1] : []
+    content {
+      description = "Optional Traefik HTTP ingress when admin_cidr is explicitly set"
+      from_port   = 80
+      to_port     = 80
+      protocol    = "tcp"
+      cidr_blocks = [var.admin_cidr]
+    }
   }
 
   dynamic "ingress" {
-    for_each = var.ssh_key_name != "" ? [1] : []
+    for_each = var.ssh_key_name != "" && var.admin_cidr != "" ? [1] : []
     content {
-      description = "Optional SSH access when ssh_key_name is provided"
+      description = "Optional SSH access when both ssh_key_name and admin_cidr are provided"
       from_port   = 22
       to_port     = 22
       protocol    = "tcp"

@@ -57,9 +57,14 @@ variable "root_volume_size_gb" {
 }
 
 variable "admin_cidr" {
-  description = "CIDR allowed to reach HTTP (:80) and optional SSH (:22). Strongly recommended to set to <your-ip>/32."
+  description = "Optional IPv4 CIDR allowed to reach HTTP (:80) and optional SSH (:22). Leave empty (default) for zero-ingress enterprise access via AWS SSM Port Forwarding."
   type        = string
-  default     = "0.0.0.0/0"
+  default     = ""
+
+  validation {
+    condition     = var.admin_cidr == "" || can(cidrhost(var.admin_cidr, 0))
+    error_message = "admin_cidr must be empty (zero-ingress SSM Port Forwarding) or a valid IPv4 CIDR block (e.g. 203.0.113.10/32)."
+  }
 }
 
 variable "ssh_key_name" {

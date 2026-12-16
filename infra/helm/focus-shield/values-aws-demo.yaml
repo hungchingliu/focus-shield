@@ -21,3 +21,4 @@ ingress:
 
 grafana:
   anonymousEnabled: true
+  rootUrl: "http://localhost:8080/grafana/"

@@ -103,10 +103,20 @@ jobs:
           TF_VAR_aws_region: ${{ inputs.aws_region }}
           TF_VAR_instance_type: ${{ inputs.instance_type }}
           TF_VAR_enable_budget: ${{ inputs.enable_budget }}
-          TF_VAR_admin_cidr: ${{ vars.ADMIN_CIDR || '0.0.0.0/0' }}
+          RAW_ADMIN_CIDR: ${{ vars.ADMIN_CIDR || '' }}
           TF_VAR_budget_alert_email: ${{ vars.BUDGET_ALERT_EMAIL || '' }}
           TF_VAR_ghcr_owner: ${{ github.repository_owner }}
         run: |
+          if [ "${RAW_ADMIN_CIDR}" = "none" ] || [ "${RAW_ADMIN_CIDR}" = "ssm" ]; then
+            export TF_VAR_admin_cidr=""
+          else
+            export TF_VAR_admin_cidr="${RAW_ADMIN_CIDR}"
+          fi
+          INGRESS_LABEL="ssm-port-forward (zero public inbound ports)"
+          if [ -n "${TF_VAR_admin_cidr}" ]; then
+            INGRESS_LABEL="public-http (${TF_VAR_admin_cidr})"
+          fi
+
           PLAN_FLAGS="-out=tfplan -no-color -input=false"
           if [ "${{ inputs.action }}" = "down" ]; then
             PLAN_FLAGS="-destroy ${PLAN_FLAGS}"
@@ -117,6 +127,7 @@ jobs:
             echo "## 1. Terraform Plan Review (\`${{ inputs.action }}\`)"
             echo "- **AWS Region**: \`${{ inputs.aws_region }}\`"
             echo "- **Instance Type**: \`${{ inputs.instance_type }}\`"
+            echo "- **Ingress Mode**: \`${INGRESS_LABEL}\`"
             echo "- **Enable Budget**: \`${{ inputs.enable_budget }}\`"
             echo ""
             echo "<details><summary>Click to inspect full Terraform plan diff</summary>"
@@ -152,6 +163,11 @@ jobs:
       sqs_queue_name: ${{ steps.tf_outputs.outputs.sqs_queue_name }}
       sqs_dlq_name: ${{ steps.tf_outputs.outputs.sqs_dlq_name }}
       aws_region: ${{ steps.tf_outputs.outputs.aws_region }}
+      ingress_mode: ${{ steps.tf_outputs.outputs.ingress_mode }}
+      web_ui_url: ${{ steps.tf_outputs.outputs.web_ui_url }}
+      swagger_ui_url: ${{ steps.tf_outputs.outputs.swagger_ui_url }}
+      grafana_url: ${{ steps.tf_outputs.outputs.grafana_url }}
+      ssm_port_forward_command: ${{ steps.tf_outputs.outputs.ssm_port_forward_command }}
     steps:
       - uses: actions/checkout@v4
 
@@ -213,6 +229,11 @@ jobs:
           echo "sqs_queue_name=$(terraform -chdir=infra/terraform output -raw sqs_queue_name)" >> "$GITHUB_OUTPUT"
           echo "sqs_dlq_name=$(terraform -chdir=infra/terraform output -raw sqs_dlq_name)" >> "$GITHUB_OUTPUT"
           echo "aws_region=$(terraform -chdir=infra/terraform output -raw aws_region)" >> "$GITHUB_OUTPUT"
+          echo "ingress_mode=$(terraform -chdir=infra/terraform output -raw ingress_mode)" >> "$GITHUB_OUTPUT"
+          echo "web_ui_url=$(terraform -chdir=infra/terraform output -raw web_ui_url)" >> "$GITHUB_OUTPUT"
+          echo "swagger_ui_url=$(terraform -chdir=infra/terraform output -raw swagger_ui_url)" >> "$GITHUB_OUTPUT"
+          echo "grafana_url=$(terraform -chdir=infra/terraform output -raw grafana_url)" >> "$GITHUB_OUTPUT"
+          echo "ssm_port_forward_command=$(terraform -chdir=infra/terraform output -raw ssm_port_forward_command)" >> "$GITHUB_OUTPUT"
 
   deploy-helm:
     name: "3. Deploy Containers & Helm (via AWS SSM)"
@@ -257,6 +278,7 @@ jobs:
           S3_BUCKET: ${{ needs.apply-infra.outputs.s3_bucket_name }}
           SQS_QUEUE_NAME: ${{ needs.apply-infra.outputs.sqs_queue_name }}
           SQS_DLQ_NAME: ${{ needs.apply-infra.outputs.sqs_dlq_name }}
+          GRAFANA_ROOT_URL: ${{ needs.apply-infra.outputs.grafana_url }}/
           REPO_URL: https://github.com/${{ github.repository }}.git
           COMMIT_SHA: ${{ github.sha }}
           GHCR_OWNER: ${{ github.repository_owner }}
@@ -306,6 +328,7 @@ jobs:
             --set aws.s3Bucket="${S3_BUCKET}" \
             --set aws.sqsQueueName="${SQS_QUEUE_NAME}" \
             --set aws.sqsDlqName="${SQS_DLQ_NAME}" \
+            --set grafana.rootUrl="${GRAFANA_ROOT_URL}" \
             --set generatorJob.enabled=false \
             --atomic --timeout 8m
 
@@ -319,6 +342,7 @@ jobs:
               --set aws.s3Bucket="${S3_BUCKET}" \
               --set aws.sqsQueueName="${SQS_QUEUE_NAME}" \
               --set aws.sqsDlqName="${SQS_DLQ_NAME}" \
+              --set grafana.rootUrl="${GRAFANA_ROOT_URL}" \
               --set generatorJob.enabled=true \
               --wait --timeout 5m
 
@@ -380,17 +404,33 @@ jobs:
           exit 1
 
       - name: Publish live demo URLs to GitHub Job Summary
+        env:
+          INGRESS_MODE: ${{ needs.apply-infra.outputs.ingress_mode }}
+          WEB_UI_URL: ${{ needs.apply-infra.outputs.web_ui_url }}
+          SWAGGER_UI_URL: ${{ needs.apply-infra.outputs.swagger_ui_url }}
+          GRAFANA_URL: ${{ needs.apply-infra.outputs.grafana_url }}
+          SSM_PORT_FORWARD_CMD: ${{ needs.apply-infra.outputs.ssm_port_forward_command }}
+          INSTANCE_ID: ${{ needs.apply-infra.outputs.ec2_instance_id }}
+          REGION: ${{ needs.apply-infra.outputs.aws_region }}
         run: |
-          IP="${{ needs.apply-infra.outputs.ec2_public_ip }}"
-          INSTANCE_ID="${{ needs.apply-infra.outputs.ec2_instance_id }}"
-          REGION="${{ needs.apply-infra.outputs.aws_region }}"
           {
             echo "## FocusShield Live AWS Deployment Ready"
+            echo "- **Ingress Mode**: \`${INGRESS_MODE}\`"
+            echo ""
+            if [ "${INGRESS_MODE}" = "ssm-port-forward" ]; then
+              echo "### 1. Start Encrypted SSM Port-Forwarding Tunnel (Zero Public Inbound Ports)"
+              echo '```bash'
+              echo "${SSM_PORT_FORWARD_CMD}"
+              echo "# Or from repo root: make aws-tunnel"
+              echo '```'
+              echo ""
+              echo "### 2. Open Portals Locally"
+            fi
             echo "| Endpoint | URL |"
             echo "| :--- | :--- |"
-            echo "| **React Screen Time UI** | http://${IP}/ |"
-            echo "| **FastAPI Swagger UI** | http://${IP}/docs |"
-            echo "| **Grafana Ops Dashboard** | http://${IP}/grafana |"
+            echo "| **React Screen Time UI** | ${WEB_UI_URL} |"
+            echo "| **FastAPI Swagger UI** | ${SWAGGER_UI_URL} |"
+            echo "| **Grafana Ops Dashboard** | ${GRAFANA_URL} |"
             echo ""
             echo "**SSM Host Shell**: \`aws ssm start-session --region ${REGION} --target ${INSTANCE_ID}\`"
             echo ""

@@ -12,8 +12,9 @@ s3_bucket_name = ""
 # - Ultra-budget option:                        instance_type = "t4g.medium"     (2 vCPU / 4 GiB, ~$0.034/hr)
 instance_type = "t4g.large"
 
-# Restrict HTTP access to your own public IP (find via `curl -s https://checkip.amazonaws.com`).
-admin_cidr = "YOUR_PUBLIC_IP/32"
+# Leave empty (recommended) for zero public inbound ports using AWS SSM Port Forwarding (`make aws-tunnel`).
+# Or set to "<YOUR_PUBLIC_IP>/32" only if you intentionally want direct public HTTP (:80) access.
+admin_cidr = ""
 
 # Optional SSH key pair name. Leave empty to connect via AWS SSM Session Manager (no port 22).
 ssh_key_name = ""

@@ -113,6 +113,7 @@ prometheus:
 grafana:
   image: grafana/grafana:11.3.0
   anonymousEnabled: true
+  rootUrl: "%(protocol)s://%(domain)s/grafana/"
   resources:
     requests:
       cpu: 50m

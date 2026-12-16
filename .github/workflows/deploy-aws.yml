@@ -233,10 +233,15 @@ jobs:
         run: |
           echo "Waiting for SSM agent on ${INSTANCE_ID}..."
           for i in $(seq 1 40); do
-            STATUS=$(aws ssm describe-instance-information \
+            if OUT=$(aws ssm describe-instance-information \
               --filters "Key=InstanceIds,Values=${INSTANCE_ID}" \
               --query "InstanceInformationList[0].PingStatus" \
-              --output text 2>/dev/null || echo "None")
+              --output text 2>&1); then
+              STATUS="${OUT}"
+            else
+              echo "Attempt ${i}/40: AWS CLI error: ${OUT}"
+              STATUS="Error"
+            fi
             echo "Attempt ${i}/40: PingStatus=${STATUS}"
             if [ "${STATUS}" = "Online" ]; then
               exit 0
@@ -264,7 +269,17 @@ jobs:
           set -euo pipefail
           export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 
-          # Wait for cloud-init to finish installing k3s and helm
+          # Wait for cloud-init to finish, then self-heal k3s/helm if initial boot missed them
+          if command -v cloud-init >/dev/null 2>&1; then
+            cloud-init status --wait || true
+          fi
+          if ! command -v k3s >/dev/null 2>&1; then
+            curl -sfL https://get.k3s.io | INSTALL_K3S_EXEC="server --write-kubeconfig-mode 644" sh -
+          fi
+          if ! command -v helm >/dev/null 2>&1; then
+            curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+          fi
+
           for _ in \$(seq 1 60); do
             if command -v helm >/dev/null 2>&1 && kubectl get nodes 2>/dev/null | grep -q " Ready"; then
               break

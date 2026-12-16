@@ -68,18 +68,10 @@ resource "aws_security_group" "k3s_node" {
   }
 
   egress {
-    description = "Allow outbound traffic (AWS S3/SQS, GHCR pulls, package installs)"
+    description = "Allow all outbound traffic (AWS S3/SQS/SSM, GHCR pulls, package installs, DNS/NTP)"
     from_port   = 0
     to_port     = 0
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-
-  egress {
-    description = "Allow outbound DNS/NTP UDP"
-    from_port   = 0
-    to_port     = 0
-    protocol    = "udp"
+    protocol    = "-1"
     cidr_blocks = ["0.0.0.0/0"]
   }
 }
@@ -116,4 +108,9 @@ resource "aws_instance" "k3s_node" {
   tags = {
     Name = "focus-shield-k3s-node"
   }
+
+  depends_on = [
+    aws_iam_role_policy_attachment.k3s_ssm,
+    aws_iam_role_policy.k3s_datahub_access,
+  ]
 }

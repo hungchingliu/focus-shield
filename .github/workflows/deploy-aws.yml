@@ -140,7 +140,7 @@ jobs:
           retention-days: 1
 
   apply-infra:
-    name: "2. Apply Infrastructure (Approved)"
+    name: "2. Apply Infra / Load State (Approved)"
     needs: [plan-infra]
     if: always() && (inputs.action == 'up' || inputs.action == 'down' || inputs.action == 'deploy-app') && (needs.plan-infra.result == 'success' || needs.plan-infra.result == 'skipped')
     runs-on: ubuntu-latest
@@ -217,9 +217,8 @@ jobs:
   deploy-helm:
     name: "3. Deploy Containers & Helm (via AWS SSM)"
     needs: [apply-infra]
-    if: inputs.action == 'up' || inputs.action == 'deploy-app'
+    if: always() && (inputs.action == 'up' || inputs.action == 'deploy-app') && needs.apply-infra.result == 'success'
     runs-on: ubuntu-latest
-    environment: aws-demo
     steps:
       - name: Configure AWS credentials via keyless OIDC
         uses: aws-actions/configure-aws-credentials@v4

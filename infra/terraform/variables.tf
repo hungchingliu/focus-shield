@@ -19,7 +19,7 @@ variable "s3_bucket_name" {
 variable "s3_lifecycle_expiration_days" {
   description = "Number of days after which raw/*.jsonl.gz objects automatically expire in S3."
   type        = number
-  default     = 7
+  default     = 30
 
   validation {
     condition     = var.s3_lifecycle_expiration_days >= 1 && var.s3_lifecycle_expiration_days <= 365

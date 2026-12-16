@@ -1,4 +1,4 @@
-.PHONY: help sync lint format test ui-install ui-lint ui-build ui-dev up down logs verify-m1 verify-m2 verify-m3 tf-init tf-validate tf-plan aws-up aws-down aws-tunnel aws-tunnel-ops aws-tunnel-airflow aws-tunnel-grafana aws-tunnel-api helm-lint verify-m4
+.PHONY: help sync lint format test ui-install ui-lint ui-build ui-dev up down logs seed-backfill verify-m1 verify-m2 verify-m3 tf-init tf-validate tf-plan aws-up aws-down aws-tunnel aws-tunnel-ops aws-tunnel-airflow aws-tunnel-grafana aws-tunnel-api helm-lint verify-m4
 
 COMPOSE_FILE := infra/local/docker-compose.yml
 TF_DIR       := infra/terraform
@@ -40,6 +40,17 @@ down: ## Stop local Docker Compose stack and remove volumes
 
 logs: ## Tail local Docker Compose logs
 	docker compose -f $(COMPOSE_FILE) logs -f
+
+seed-backfill: ## Backfill N days (default SEED_DAYS=30) into local stack and trigger Airflow auto_discover rollup
+	@DAYS="$${SEED_DAYS:-30}"; \
+	echo "Seeding $$DAYS days of realistic 5-source Screen Time data into LocalStack S3..."; \
+	AWS_ENDPOINT_URL=http://localhost:4566 AWS_REGION=us-east-1 AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test \
+	  uv run focus-shield-generate --source all --days "$$DAYS" --count 25 --profile realistic; \
+	echo "Waiting for local ETL worker to drain SQS queue..."; \
+	docker compose -f $(COMPOSE_FILE) exec -T etl-worker python -c 'import os, time, boto3; kw = {"region_name": os.environ["AWS_REGION"]}; kw.update({"endpoint_url": os.environ["AWS_ENDPOINT_URL"], "aws_access_key_id": os.environ["AWS_ACCESS_KEY_ID"], "aws_secret_access_key": os.environ["AWS_SECRET_ACCESS_KEY"]} if os.environ.get("AWS_ENDPOINT_URL") else {}); sqs = boto3.client("sqs", **kw); q = sqs.get_queue_url(QueueName=os.environ["SQS_QUEUE_NAME"])["QueueUrl"]; streak = 0; [((streak := streak + 1) if (int(a["ApproximateNumberOfMessages"]) == 0 and int(a["ApproximateNumberOfMessagesNotVisible"]) == 0) else (streak := 0), time.sleep(2) if streak < 2 else None) for _ in range(60) if streak < 2 for a in [sqs.get_queue_attributes(QueueUrl=q, AttributeNames=["ApproximateNumberOfMessages", "ApproximateNumberOfMessagesNotVisible"])["Attributes"]]]'; \
+	echo "Triggering Airflow daily_screentime_rollup with auto_discover=true..."; \
+	docker compose -f $(COMPOSE_FILE) exec -T airflow \
+	  airflow dags trigger daily_screentime_rollup --conf '{"auto_discover": true, "lookback_hours": 24}'
 
 verify-m1: ## Run M1 end-to-end POC smoke test
 	scripts/verify_m1_poc.sh

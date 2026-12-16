@@ -3,14 +3,20 @@ from __future__ import annotations
 import gzip
 from datetime import date
 
+import pytest
+
 from focus_shield.contracts import RawActivityEvent, RawPingEvent, parse_raw_record_json
+from focus_shield_generator import cli as cli_module
 from focus_shield_generator.cli import main as cli_main
+from focus_shield_generator.cli import resolve_target_dates
 from focus_shield_generator.config import GeneratorSettings
 from focus_shield_generator.mock_data import (
     ALL_SOURCES,
     GeneratorProfile,
     build_jsonl_lines,
     generate_events,
+    resolve_daily_count,
+    resolve_effective_profile,
 )
 from focus_shield_generator.uploader import gzip_jsonl_lines, upload_batch_to_s3
 
@@ -141,4 +147,120 @@ def test_generator_settings_boto3_kwargs_localstack_vs_aws_iam() -> None:
     )
     assert aws_iam_cfg.aws_endpoint_url is None
     assert aws_iam_cfg.boto3_client_kwargs() == {"region_name": "us-east-1"}
+
+
+def test_resolve_target_dates_days_and_explicit_range() -> None:
+    anchor = date(2026, 12, 16)
+    assert resolve_target_dates(event_date=anchor) == [anchor]
+    assert resolve_target_dates(event_date=anchor, days=3) == [
+        date(2026, 12, 14),
+        date(2026, 12, 15),
+        date(2026, 12, 16),
+    ]
+    assert resolve_target_dates(
+        event_date=anchor,
+        start_date=date(2026, 12, 10),
+        end_date=date(2026, 12, 12),
+    ) == [
+        date(2026, 12, 10),
+        date(2026, 12, 11),
+        date(2026, 12, 12),
+    ]
+
+
+def test_resolve_target_dates_validation_errors() -> None:
+    anchor = date(2026, 12, 16)
+    with pytest.raises(ValueError, match="cannot be combined"):
+        resolve_target_dates(event_date=anchor, days=5, start_date=date(2026, 12, 1))
+    with pytest.raises(ValueError, match="--start-date is required"):
+        resolve_target_dates(event_date=anchor, end_date=anchor)
+    with pytest.raises(ValueError, match="must be <="):
+        resolve_target_dates(
+            event_date=anchor,
+            start_date=date(2026, 12, 20),
+            end_date=date(2026, 12, 10),
+        )
+    with pytest.raises(ValueError, match="between 1 and 365"):
+        resolve_target_dates(event_date=anchor, days=0)
+    with pytest.raises(ValueError, match="exceeding limit"):
+        resolve_target_dates(
+            event_date=anchor,
+            start_date=date(2025, 1, 1),
+            end_date=date(2026, 12, 31),
+        )
+
+
+def test_realistic_profile_weekday_weekend_and_determinism() -> None:
+    monday = date(2026, 12, 14)  # Mon
+    wednesday = date(2026, 12, 16)  # Wed
+    saturday = date(2026, 12, 19)  # Sat
+
+    assert (
+        resolve_effective_profile(
+            event_date=monday, profile=GeneratorProfile.REALISTIC, count=25
+        )
+        == GeneratorProfile.NORMAL
+    )
+    assert (
+        resolve_effective_profile(
+            event_date=wednesday, profile=GeneratorProfile.REALISTIC, count=25
+        )
+        == GeneratorProfile.MIDNIGHT_CROSSOVER
+    )
+    assert (
+        resolve_effective_profile(
+            event_date=saturday, profile=GeneratorProfile.REALISTIC, count=25
+        )
+        == GeneratorProfile.HEAVY_SNS
+    )
+
+    wknd_a = resolve_daily_count(
+        event_date=saturday, base_count=25, profile=GeneratorProfile.REALISTIC, seed=42
+    )
+    wknd_b = resolve_daily_count(
+        event_date=saturday, base_count=25, profile=GeneratorProfile.REALISTIC, seed=42
+    )
+    assert wknd_a == wknd_b
+    assert wknd_a >= 28
+
+    wed_events = generate_events(
+        event_date=wednesday, count=5, profile=GeneratorProfile.REALISTIC, seed=42
+    )
+    assert len(wed_events) == 5
+    assert sum(1 for e in wed_events if e.started_at.date() != e.ended_at.date()) == 1
+
+
+def test_cli_multi_day_backfill_uploads_partitioned_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stub = _StubS3Client()
+    monkeypatch.setattr(cli_module, "create_s3_client", lambda _settings: stub)
+
+    rc = cli_main(
+        [
+            "--date",
+            "2026-12-16",
+            "--days",
+            "4",
+            "--count",
+            "3",
+            "--source",
+            "all",
+            "--profile",
+            "realistic",
+            "--batch-id",
+            "backfill-test",
+        ]
+    )
+    assert rc == 0
+    assert len(stub.uploads) == 4 * len(ALL_SOURCES)
+    keys = {str(u["Key"]) for u in stub.uploads}
+    assert (
+        "raw/ios-screentime-mock/dt=2026-12-13/backfill-test-20261213-ios-screentime-mock.jsonl.gz"
+        in keys
+    )
+    assert (
+        "raw/calendar-mock/dt=2026-12-16/backfill-test-20261216-calendar-mock.jsonl.gz"
+        in keys
+    )
 

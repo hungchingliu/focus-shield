@@ -31,6 +31,17 @@ spec:
             - "--date"
             - {{ .Values.generatorJob.eventDate | quote }}
             {{- end }}
+            {{- if .Values.generatorJob.startDate }}
+            - "--start-date"
+            - {{ .Values.generatorJob.startDate | quote }}
+            {{- if .Values.generatorJob.endDate }}
+            - "--end-date"
+            - {{ .Values.generatorJob.endDate | quote }}
+            {{- end }}
+            {{- else if and .Values.generatorJob.days (gt (int .Values.generatorJob.days) 1) }}
+            - "--days"
+            - {{ .Values.generatorJob.days | quote }}
+            {{- end }}
           env:
             - name: AWS_REGION
               value: {{ .Values.aws.region | quote }}

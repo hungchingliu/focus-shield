@@ -36,3 +36,10 @@ grafana:
   service:
     type: NodePort
     nodePort: 30030
+
+generatorJob:
+  profile: realistic
+  days: 30
+
+generatorCronJob:
+  enabled: false

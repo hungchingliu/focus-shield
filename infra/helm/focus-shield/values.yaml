@@ -145,3 +145,17 @@ generatorJob:
   profile: normal
   seed: 42
   eventDate: ""
+  days: 1
+  startDate: ""
+  endDate: ""
+
+generatorCronJob:
+  enabled: false
+  schedule: "0 */6 * * *"
+  imageName: focus-shield-generator
+  source: all
+  count: 15
+  profile: realistic
+  seed: 42
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 1

@@ -1,0 +1,43 @@
+{{- if .Values.generatorCronJob.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: focus-shield-generator-cron
+  labels:
+    {{- include "focus-shield.componentLabels" (dict "root" . "component" "generator-cron") | nindent 4 }}
+spec:
+  schedule: {{ .Values.generatorCronJob.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: {{ .Values.generatorCronJob.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ .Values.generatorCronJob.failedJobsHistoryLimit }}
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      ttlSecondsAfterFinished: 600
+      template:
+        metadata:
+          labels:
+            {{- include "focus-shield.componentLabels" (dict "root" . "component" "generator-cron") | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: generator
+              image: {{ printf "%s/%s:%s" .Values.global.imageRegistry .Values.generatorCronJob.imageName .Values.global.imageTag }}
+              imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+              args:
+                - "--source"
+                - {{ .Values.generatorCronJob.source | quote }}
+                - "--count"
+                - {{ .Values.generatorCronJob.count | quote }}
+                - "--profile"
+                - {{ .Values.generatorCronJob.profile | quote }}
+                - "--seed"
+                - {{ .Values.generatorCronJob.seed | quote }}
+              env:
+                - name: AWS_REGION
+                  value: {{ .Values.aws.region | quote }}
+                - name: AWS_ENDPOINT_URL
+                  value: {{ .Values.aws.endpointUrl | quote }}
+                - name: S3_BUCKET
+                  value: {{ .Values.aws.s3Bucket | quote }}
+{{- end }}

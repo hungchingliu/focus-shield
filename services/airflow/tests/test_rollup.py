@@ -8,14 +8,19 @@ import pytest
 
 from focus_shield_airflow.rollup import (
     RollupQualityError,
+    discover_dirty_dates,
     extract_clickhouse_rollups,
+    resolve_target_dates,
+    rollup_dates_to_postgres,
     upsert_postgres_summaries,
     verify_rollup_quality,
+    verify_rollup_quality_for_dates,
 )
 from focus_shield_airflow.sql import (
     CLICKHOUSE_APP_ROLLUP_SQL,
     CLICKHOUSE_CATEGORY_ROLLUP_SQL,
     CLICKHOUSE_DEVICE_ROLLUP_SQL,
+    CLICKHOUSE_DISCOVER_DATES_SQL,
 )
 
 
@@ -232,3 +237,135 @@ def test_verify_rollup_quality_raises_on_negative_rows() -> None:
 
     with pytest.raises(RollupQualityError, match="negative rollup rows"):
         verify_rollup_quality("2026-12-14", conn)
+
+
+def test_resolve_target_dates_all_modes() -> None:
+    # Default scheduled ds
+    assert resolve_target_dates({}, "2026-12-16") == ["2026-12-16"]
+    # Explicit metric_date
+    assert resolve_target_dates({"metric_date": "2026-12-10"}, "2026-12-16") == ["2026-12-10"]
+    # N-day window ending on ds
+    assert resolve_target_dates({"days": 3}, "2026-12-16") == [
+        "2026-12-14",
+        "2026-12-15",
+        "2026-12-16",
+    ]
+    # Explicit start_date..end_date range
+    assert resolve_target_dates(
+        {"start_date": "2026-12-12", "end_date": "2026-12-14"},
+        "2026-12-16",
+    ) == ["2026-12-12", "2026-12-13", "2026-12-14"]
+
+    # Auto-discover dirty dates from ClickHouse
+    ch = FakeCHClient(
+        {
+            CLICKHOUSE_DISCOVER_DATES_SQL: FakeCHResult(
+                column_names=["metric_date"],
+                result_rows=[("2026-12-15",), ("2026-12-14",), ("2026-12-16",)],
+            )
+        }
+    )
+    assert resolve_target_dates(
+        {"auto_discover": True, "lookback_hours": 12},
+        "2026-12-16",
+        ch_client=ch,
+    ) == ["2026-12-14", "2026-12-15", "2026-12-16"]
+    assert ch.queries[0][1] == {"lookback_hours": 12}
+
+    # Auto-discover fallback when ClickHouse has no recent partitions
+    empty_ch = FakeCHClient(
+        {CLICKHOUSE_DISCOVER_DATES_SQL: FakeCHResult(column_names=["metric_date"], result_rows=[])}
+    )
+    assert resolve_target_dates(
+        {"auto_discover": True},
+        "2026-12-16",
+        ch_client=empty_ch,
+    ) == ["2026-12-16"]
+
+
+def test_resolve_target_dates_validation_errors() -> None:
+    with pytest.raises(ValueError, match="must be <="):
+        resolve_target_dates(
+            {"start_date": "2026-12-20", "end_date": "2026-12-10"},
+            "2026-12-16",
+        )
+    with pytest.raises(ValueError, match="between 1 and 365"):
+        resolve_target_dates({"days": 0}, "2026-12-16")
+    with pytest.raises(ValueError, match="ClickHouse client is required"):
+        resolve_target_dates({"auto_discover": True}, "2026-12-16")
+    with pytest.raises(ValueError, match="lookback_hours"):
+        discover_dirty_dates(FakeCHClient({}), lookback_hours=0)
+
+
+def test_batch_rollup_and_verify_multiple_dates() -> None:
+    ch = FakeCHClient(
+        {
+            CLICKHOUSE_DEVICE_ROLLUP_SQL: FakeCHResult(
+                column_names=[
+                    "metric_date",
+                    "device_id",
+                    "device_name",
+                    "total_duration_sec",
+                    "session_count",
+                    "unique_apps_count",
+                    "top_category",
+                    "top_app",
+                ],
+                result_rows=[
+                    ("2026-12-15", "iphone-15-pro", "iPhone 15 Pro", 1200, 2, 1, "Social", "X")
+                ],
+            ),
+            CLICKHOUSE_CATEGORY_ROLLUP_SQL: FakeCHResult(
+                column_names=[
+                    "metric_date",
+                    "device_id",
+                    "category",
+                    "total_duration_sec",
+                    "session_count",
+                ],
+                result_rows=[("2026-12-15", "iphone-15-pro", "Social", 1200, 2)],
+            ),
+            CLICKHOUSE_APP_ROLLUP_SQL: FakeCHResult(
+                column_names=[
+                    "metric_date",
+                    "device_id",
+                    "device_name",
+                    "source",
+                    "app_name",
+                    "category",
+                    "total_duration_sec",
+                    "session_count",
+                    "avg_session_sec",
+                    "peak_hour_utc",
+                    "sample_title",
+                ],
+                result_rows=[
+                    (
+                        "2026-12-15",
+                        "iphone-15-pro",
+                        "iPhone 15 Pro",
+                        "ios-screentime-mock",
+                        "X",
+                        "Social",
+                        1200,
+                        2,
+                        600,
+                        14,
+                        "For You",
+                    )
+                ],
+            ),
+        }
+    )
+    cursor = FakePostgresCursor(fetchone_result=(1200, 1200, 1200, 0))
+    conn = FakePostgresConnection(cursor)
+
+    summary = rollup_dates_to_postgres(["2026-12-15", "2026-12-16"], ch, conn)
+    assert set(summary.keys()) == {"2026-12-15", "2026-12-16"}
+    assert len(ch.queries) == 6
+    assert len(cursor.executed_many) == 6
+    assert conn.committed is True
+
+    verified = verify_rollup_quality_for_dates(["2026-12-15", "2026-12-16"], conn)
+    assert verified["2026-12-15"]["device_total"] == 1200
+    assert verified["2026-12-16"]["negative_rows"] == 0

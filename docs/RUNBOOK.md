@@ -151,7 +151,7 @@ Edit `infra/terraform/terraform.tfvars` (gitignored):
 make aws-up
 ```
 This runs `terraform init` + `terraform apply`, creating:
-- S3 bucket `focus-shield-raw-logs-<aws-account-id>` (encrypted, private, 7-day lifecycle, S3→SQS notification)
+- S3 bucket `focus-shield-raw-logs-<aws-account-id>` (encrypted, private, 30-day lifecycle, S3→SQS notification)
 - SQS main queue `focus-shield-ingest-queue` (`60s` visibility timeout, `maxReceiveCount = 3`) + `focus-shield-ingest-dlq`
 - EC2 IAM Instance Profile (`focus-shield-k3s-node-profile`) with least-privilege S3/SQS + SSM permissions
 - EC2 Graviton `t4g.large` instance with `k3s` + `helm` auto-installed via cloud-init (takes ~2 minutes after EC2 boot)
@@ -195,29 +195,38 @@ helm upgrade --install focus-shield infra/helm/focus-shield \
 kubectl -n focus-shield get pods -w
 ```
 
-### Step 4: Seed All 5 Mock Sources into Real AWS S3 & Trigger Airflow Rollup
+### Step 4: Seed All 5 Mock Sources (Up to 30-Day Backfill) & Trigger Airflow Rollup
 Once all pods show `Running` / `1/1 Ready`:
 ```bash
-# 1. Run the in-cluster generator Job (writes 5 .jsonl.gz batches to real AWS S3 → triggers SQS → ETL → ClickHouse)
+# 1. Run the in-cluster generator Job (30 days × 5 sources = 150 .jsonl.gz batches -> S3 -> SQS -> ETL -> ClickHouse)
 helm upgrade --install focus-shield infra/helm/focus-shield \
   -n focus-shield \
   -f infra/helm/focus-shield/values-aws-demo.yaml \
   --set global.imageRegistry=ghcr.io/hungchingliu \
   --set aws.region="$AWS_REGION" \
   --set aws.s3Bucket="$S3_BUCKET" \
-  --set generatorJob.enabled=true
+  --set generatorJob.enabled=true \
+  --set generatorJob.days=30 \
+  --set generatorJob.profile=realistic
 
-kubectl -n focus-shield wait --for=condition=complete job/focus-shield-seed-2 --timeout=120s
-kubectl -n focus-shield logs job/focus-shield-seed-2
+JOB_NAME=$(kubectl -n focus-shield get jobs -l app.kubernetes.io/component=generator --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[-1].metadata.name}')
+kubectl -n focus-shield wait --for=condition=complete "job/${JOB_NAME}" --timeout=300s
+kubectl -n focus-shield logs "job/${JOB_NAME}"
 
-# 2. Verify ETL Worker consumed all 5 SQS notifications into ClickHouse
+# 2. Verify ETL Worker consumed all SQS notifications into ClickHouse
 kubectl -n focus-shield logs deployment/focus-shield-etl-worker --tail=30
 
-# 3. Trigger Airflow daily OLAP rollup DAG for today's UTC date
-TODAY_UTC=$(date -u +%Y-%m-%d)
+# 3. Trigger Airflow OLAP rollup DAG with auto_discover (rolls up every recently ingested date)
 kubectl -n focus-shield exec deployment/focus-shield-airflow -- \
-  airflow dags trigger daily_screentime_rollup --conf "{\"metric_date\": \"${TODAY_UTC}\"}"
+  airflow dags trigger daily_screentime_rollup --conf '{"auto_discover": true, "lookback_hours": 24}'
 ```
+
+#### Flexible Backfill & Ongoing Scheduling Options (M6)
+- **GitHub Actions AWS Backfill**: In **Actions → Deploy FocusShield to AWS**, set `seed_mock_data: true` and select `seed_days` (`1`, `7`, `14`, or `30`, default `30`). The workflow runs the generator Job, polls SQS until all batches drain into ClickHouse, and triggers Airflow with `{"auto_discover": true, "lookback_hours": 24}`.
+- **Local Docker Compose Backfill**: Run `make seed-backfill` (or `SEED_DAYS=14 make seed-backfill`) to populate the local stack and roll up all dates into PostgreSQL.
+- **Airflow Ops UI (`http://localhost:8081/`)**: Click **▶ Trigger DAG w/ config** on `daily_screentime_rollup` to fill in `days`, `start_date`/`end_date`, `metric_date`, or `auto_discover: true` via the typed form.
+- **Optional Continuous Ingestion (`generatorCronJob`)**: Disabled by default (`generatorCronJob.enabled=false`) to keep ephemeral demos quiet. To enable periodic 6-hour realistic batches on long-lived clusters, pass `--set generatorCronJob.enabled=true` on `helm upgrade`.
+- **Single-Node Capacity Guardrails (`m7i-flex.large`, 8 GiB RAM, `5Gi` ClickHouse PVC)**: A 30-day realistic backfill (~3,750 events) uses `< 15 MB` in ClickHouse and `< 2 MB` in PostgreSQL. The `5Gi` PVC comfortably holds ~15M–20M raw events (years of single-user data); for multi-tenant scale (>30M rows), expand `persistence.clickhouseSize` and replace `FINAL` scans with incremental `AggregatingMergeTree` materialized views.
 
 ### Step 5: Open the Live Demo URLs
 Using `EC2_PUBLIC_IP` from `terraform output`:

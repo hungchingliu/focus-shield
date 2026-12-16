@@ -43,9 +43,9 @@ echo "==> [2/5] Verifying Grafana dashboard & Prometheus alert parity between lo
 diff -u infra/local/grafana/dashboards/focus-shield-ops.json "${HELM_CHART}/files/focus-shield-ops.json"
 diff -u infra/local/prometheus/alert_rules.yml "${HELM_CHART}/files/alert_rules.yml"
 
-echo "==> [3/5] Linting Helm chart (default values & AWS demo values + seed job)"
+echo "==> [3/5] Linting Helm chart (default values & AWS demo values + seed job/cronjob)"
 run_helm lint "${HELM_CHART}"
-run_helm lint "${HELM_CHART}" -f "${HELM_CHART}/values-aws-demo.yaml" --set generatorJob.enabled=true
+run_helm lint "${HELM_CHART}" -f "${HELM_CHART}/values-aws-demo.yaml" --set generatorJob.enabled=true --set generatorCronJob.enabled=true
 
 echo "==> [4/5] Rendering Kubernetes manifests via helm template and validating YAML"
 TMP_RENDER="$(mktemp /tmp/focus-shield-helm-render.XXXXXX.yaml)"
@@ -55,7 +55,8 @@ run_helm template focus-shield "${HELM_CHART}" \
   -f "${HELM_CHART}/values-aws-demo.yaml" \
   --set global.imageRegistry=ghcr.io/example-user \
   --set aws.s3Bucket=focus-shield-raw-logs-123456789012 \
-  --set generatorJob.enabled=true > "$TMP_RENDER"
+  --set generatorJob.enabled=true \
+  --set generatorCronJob.enabled=true > "$TMP_RENDER"
 
 "$PYTHON_BIN" - "$TMP_RENDER" <<'PY'
 import sys
@@ -84,6 +85,7 @@ expected = {
     ("Deployment", "focus-shield-grafana"),
     ("Ingress", "focus-shield-ingress"),
     ("Job", "focus-shield-seed-1"),
+    ("CronJob", "focus-shield-generator-cron"),
 }
 missing = expected - kinds
 assert not missing, f"Missing expected Kubernetes manifests: {sorted(missing)}"

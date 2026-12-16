@@ -21,6 +21,39 @@ class GeneratorProfile(StrEnum):
     HEAVY_SNS = "heavy_sns"
     MIDNIGHT_CROSSOVER = "midnight_crossover"
     POISON_PILL = "poison_pill"
+    REALISTIC = "realistic"
+
+
+def resolve_effective_profile(
+    *,
+    event_date: date,
+    profile: GeneratorProfile,
+    count: int,
+) -> GeneratorProfile:
+    """Resolve REALISTIC profile into deterministic weekday/weekend traffic regimes."""
+    if profile != GeneratorProfile.REALISTIC:
+        return profile
+    weekday = event_date.weekday()  # 0=Mon .. 6=Sun
+    if weekday >= 5:
+        return GeneratorProfile.HEAVY_SNS
+    if weekday == 2 and count >= 2:
+        return GeneratorProfile.MIDNIGHT_CROSSOVER
+    return GeneratorProfile.NORMAL
+
+
+def resolve_daily_count(
+    *,
+    event_date: date,
+    base_count: int,
+    profile: GeneratorProfile,
+    seed: int,
+) -> int:
+    """Return deterministic daily event count (applies weekday/weekend variance for REALISTIC)."""
+    if profile != GeneratorProfile.REALISTIC:
+        return base_count
+    rng = random.Random(seed ^ (event_date.toordinal() * 31))
+    multiplier = rng.uniform(1.15, 1.35) if event_date.weekday() >= 5 else rng.uniform(0.80, 1.15)
+    return max(1, int(round(base_count * multiplier)))
 
 
 # Backward-compatible aliases for M1 consumers/tests
@@ -44,10 +77,19 @@ def generate_events(
     if count <= 0:
         raise ValueError("count must be positive")
 
+    effective_profile = resolve_effective_profile(
+        event_date=event_date,
+        profile=profile,
+        count=count,
+    )
     spec = get_source_spec(source)
     rng = random.Random(seed)
     weights = [
-        tpl.weight_heavy_sns if profile == GeneratorProfile.HEAVY_SNS else tpl.weight_normal
+        (
+            tpl.weight_heavy_sns
+            if effective_profile == GeneratorProfile.HEAVY_SNS
+            else tpl.weight_normal
+        )
         for tpl in spec.apps
     ]
 
@@ -62,7 +104,7 @@ def generate_events(
     )
 
     events: list[RawActivityEvent] = []
-    regular_count = count - 1 if profile == GeneratorProfile.MIDNIGHT_CROSSOVER else count
+    regular_count = count - 1 if effective_profile == GeneratorProfile.MIDNIGHT_CROSSOVER else count
 
     for idx in range(regular_count):
         tpl: AppTemplate = rng.choices(spec.apps, weights=weights, k=1)[0]
@@ -77,7 +119,7 @@ def generate_events(
         metadata = build_source_metadata(
             spec,
             tpl,
-            profile=profile.value,
+            profile=effective_profile.value,
             seq=idx,
             rng=rng,
         )
@@ -98,7 +140,7 @@ def generate_events(
             )
         )
 
-    if profile == GeneratorProfile.MIDNIGHT_CROSSOVER:
+    if effective_profile == GeneratorProfile.MIDNIGHT_CROSSOVER:
         # Deliberate 23:45Z -> 00:25Z session to verify ETL UTC midnight splitting
         cross_start = day_start + timedelta(hours=23, minutes=45)
         cross_end = cross_start + timedelta(minutes=40)
@@ -115,7 +157,7 @@ def generate_events(
                 started_at=cross_start,
                 ended_at=cross_end,
                 duration_sec=2400,
-                metadata={"profile": profile.value, "midnight_crossover": True},
+                metadata={"profile": effective_profile.value, "midnight_crossover": True},
             )
         )
 
@@ -215,4 +257,6 @@ __all__ = [
     "build_jsonl_lines",
     "generate_events",
     "generate_ping_events",
+    "resolve_daily_count",
+    "resolve_effective_profile",
 ]

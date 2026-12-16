@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import Any
 
 from airflow.decorators import dag, task
+from airflow.models.param import Param
 from airflow.operators.python import get_current_context
 
 from focus_shield_airflow.config import RollupSettings
@@ -11,32 +13,70 @@ from focus_shield_airflow.logging import configure_logging
 from focus_shield_airflow.rollup import (
     build_clickhouse_client,
     build_postgres_connection,
-    extract_clickhouse_rollups,
-    upsert_postgres_summaries,
-    verify_rollup_quality,
+    resolve_target_dates,
+    rollup_dates_to_postgres,
+    verify_rollup_quality_for_dates,
 )
 
 
-def _resolve_metric_date() -> str:
+def _merge_run_conf() -> tuple[dict[str, Any], str]:
     context = get_current_context()
+    merged: dict[str, Any] = {}
+    params = context.get("params")
+    if isinstance(params, Mapping):
+        merged.update(params)
     dag_run = context.get("dag_run")
-    if dag_run is not None and isinstance(dag_run.conf, dict):
-        override = dag_run.conf.get("metric_date")
-        if isinstance(override, str) and override.strip():
-            return override.strip()
-    return str(context["ds"])
+    if dag_run is not None and isinstance(dag_run.conf, Mapping):
+        merged.update(dag_run.conf)
+    return merged, str(context["ds"])
 
 
 @dag(
     dag_id="daily_screentime_rollup",
     description=(
-        "Daily OLAP rollup from ClickHouse raw_activity_events (FINAL) "
+        "Daily & backfill OLAP rollup from ClickHouse raw_activity_events (FINAL) "
         "to PostgreSQL serving summary tables."
     ),
     schedule="15 0 * * *",
     start_date=datetime(2026, 1, 1),
     catchup=False,
     max_active_runs=1,
+    params={
+        "metric_date": Param(
+            default="",
+            type=["null", "string"],
+            description="Single UTC metric date (YYYY-MM-DD). Leave blank to use DAG run ds.",
+        ),
+        "days": Param(
+            default=None,
+            type=["null", "integer"],
+            minimum=1,
+            maximum=365,
+            description="Optional N-day inclusive window ending on end_date/ds (e.g. 30).",
+        ),
+        "start_date": Param(
+            default="",
+            type=["null", "string"],
+            description="Optional inclusive UTC start date (YYYY-MM-DD) for explicit backfill.",
+        ),
+        "end_date": Param(
+            default="",
+            type=["null", "string"],
+            description="Optional inclusive UTC end date (YYYY-MM-DD) for range/days window.",
+        ),
+        "auto_discover": Param(
+            default=False,
+            type="boolean",
+            description="Discover all event_date partitions ingested within lookback_hours.",
+        ),
+        "lookback_hours": Param(
+            default=24,
+            type="integer",
+            minimum=1,
+            maximum=8760,
+            description="ClickHouse ingested_at lookback window (hours) when auto_discover=true.",
+        ),
+    },
     default_args={
         "owner": "focus-shield",
         "retries": 2,
@@ -45,41 +85,44 @@ def _resolve_metric_date() -> str:
     tags=["focus-shield", "olap", "screentime"],
 )
 def daily_screentime_rollup() -> None:
-    @task(task_id="extract_clickhouse_rollups")
-    def extract_task() -> dict[str, Any]:
+    @task(task_id="resolve_target_dates")
+    def resolve_dates_task() -> list[str]:
         settings = RollupSettings()
         logger = configure_logging(settings.service_name)
-        metric_date = _resolve_metric_date()
-        ch_client = build_clickhouse_client(settings)
+        conf, default_ds = _merge_run_conf()
+        ch_client = build_clickhouse_client(settings) if conf.get("auto_discover") else None
         try:
-            return extract_clickhouse_rollups(metric_date, ch_client, logger=logger)
+            return resolve_target_dates(conf, default_ds, ch_client=ch_client, logger=logger)
         finally:
-            ch_client.close()
+            if ch_client is not None:
+                ch_client.close()
 
-    @task(task_id="upsert_postgres_summaries")
-    def upsert_task(payload: dict[str, Any]) -> str:
+    @task(task_id="rollup_dates_to_postgres")
+    def rollup_task(target_dates: list[str]) -> list[str]:
         settings = RollupSettings()
         logger = configure_logging(settings.service_name)
+        ch_client = build_clickhouse_client(settings)
         pg_conn = build_postgres_connection(settings)
         try:
-            upsert_postgres_summaries(payload, pg_conn, logger=logger)
-            return str(payload["metric_date"])
+            rollup_dates_to_postgres(target_dates, ch_client, pg_conn, logger=logger)
+            return target_dates
         finally:
+            ch_client.close()
             pg_conn.close()
 
     @task(task_id="verify_rollup_quality")
-    def verify_task(metric_date: str) -> dict[str, int]:
+    def verify_task(rolled_dates: list[str]) -> dict[str, dict[str, int]]:
         settings = RollupSettings()
         logger = configure_logging(settings.service_name)
         pg_conn = build_postgres_connection(settings)
         try:
-            return verify_rollup_quality(metric_date, pg_conn, logger=logger)
+            return verify_rollup_quality_for_dates(rolled_dates, pg_conn, logger=logger)
         finally:
             pg_conn.close()
 
-    extracted = extract_task()
-    rolled_date = upsert_task(extracted)
-    verify_task(rolled_date)
+    dates = resolve_dates_task()
+    rolled = rollup_task(dates)
+    verify_task(rolled)
 
 
 daily_screentime_rollup()

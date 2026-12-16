@@ -36,10 +36,20 @@ on:
         required: true
         default: false
       seed_mock_data:
-        description: "Seed all 5 mock sources into AWS S3 & trigger Airflow daily rollup after Helm deploy"
+        description: "Seed all 5 mock sources into AWS S3 & trigger Airflow rollup after Helm deploy"
         type: boolean
         required: true
         default: true
+      seed_days:
+        description: "Number of historical UTC days to backfill when seed_mock_data is true (1, 7, 14, or 30)"
+        type: choice
+        required: true
+        default: "30"
+        options:
+          - "1"
+          - "7"
+          - "14"
+          - "30"
       image_tag:
         description: "GHCR container image tag to deploy (latest or immutable sha-<short>)"
         type: string
@@ -283,6 +293,7 @@ jobs:
           GHCR_OWNER: ${{ github.repository_owner }}
           IMAGE_TAG: ${{ inputs.image_tag }}
           SEED_MOCK_DATA: ${{ inputs.seed_mock_data }}
+          SEED_DAYS: ${{ inputs.seed_days }}
         run: |
           OWNER_LOWER=$(echo "${GHCR_OWNER}" | tr '[:upper:]' '[:lower:]')
           cat <<SCRIPT > /tmp/remote_deploy.sh
@@ -341,15 +352,39 @@ jobs:
               --set aws.sqsQueueName="${SQS_QUEUE_NAME}" \
               --set aws.sqsDlqName="${SQS_DLQ_NAME}" \
               --set generatorJob.enabled=true \
+              --set generatorJob.days="${SEED_DAYS}" \
+              --set generatorJob.profile="realistic" \
               --wait --timeout 5m
 
             JOB_NAME=\$(kubectl -n focus-shield get jobs -l app.kubernetes.io/component=generator --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[-1].metadata.name}')
-            kubectl -n focus-shield wait --for=condition=complete "job/\${JOB_NAME}" --timeout=180s
-            sleep 20
+            kubectl -n focus-shield wait --for=condition=complete "job/\${JOB_NAME}" --timeout=300s
+            sleep 5
 
-            TODAY_UTC=\$(date -u +%Y-%m-%d)
+            # Wait for ETL worker to drain all seeded SQS notifications into ClickHouse
+            kubectl -n focus-shield exec deployment/focus-shield-etl-worker -- python -c '
+          import os, time, boto3
+          sqs = boto3.client("sqs", region_name=os.environ["AWS_REGION"])
+          q_url = sqs.get_queue_url(QueueName=os.environ["SQS_QUEUE_NAME"])["QueueUrl"]
+          zero_streak = 0
+          for attempt in range(1, 37):
+              attrs = sqs.get_queue_attributes(
+                  QueueUrl=q_url,
+                  AttributeNames=["ApproximateNumberOfMessages", "ApproximateNumberOfMessagesNotVisible"],
+              )["Attributes"]
+              vis = int(attrs.get("ApproximateNumberOfMessages", "0"))
+              inflight = int(attrs.get("ApproximateNumberOfMessagesNotVisible", "0"))
+              print(f"SQS drain poll {attempt}/36: visible={vis}, inflight={inflight}", flush=True)
+              if vis == 0 and inflight == 0:
+                  zero_streak += 1
+                  if zero_streak >= 2:
+                      break
+              else:
+                  zero_streak = 0
+              time.sleep(5)
+          '
+
             kubectl -n focus-shield exec deployment/focus-shield-airflow -- \
-              airflow dags trigger daily_screentime_rollup --conf "{\\"metric_date\\": \\"\${TODAY_UTC}\\"}"
+              airflow dags trigger daily_screentime_rollup --conf '{"auto_discover": true, "lookback_hours": 24}'
           fi
 
           kubectl -n focus-shield get pods,svc,ingress

@@ -1,5 +1,12 @@
 from __future__ import annotations
 
+CLICKHOUSE_DISCOVER_DATES_SQL = """
+SELECT DISTINCT toString(event_date) AS metric_date
+FROM focus_shield.raw_activity_events
+WHERE ingested_at >= now64(3) - INTERVAL %(lookback_hours)s HOUR
+ORDER BY metric_date ASC
+"""
+
 CLICKHOUSE_DEVICE_ROLLUP_SQL = """
 WITH
     base AS (

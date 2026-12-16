@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+from datetime import date, timedelta
 from typing import Any, Protocol
 
 import clickhouse_connect
@@ -13,11 +14,14 @@ from focus_shield_airflow.sql import (
     CLICKHOUSE_APP_ROLLUP_SQL,
     CLICKHOUSE_CATEGORY_ROLLUP_SQL,
     CLICKHOUSE_DEVICE_ROLLUP_SQL,
+    CLICKHOUSE_DISCOVER_DATES_SQL,
     POSTGRES_QUALITY_CHECK_SQL,
     POSTGRES_UPSERT_APP_SQL,
     POSTGRES_UPSERT_CATEGORY_SQL,
     POSTGRES_UPSERT_DEVICE_SQL,
 )
+
+MAX_ROLLUP_DAYS = 365
 
 
 class RollupQualityError(RuntimeError):
@@ -82,6 +86,143 @@ def build_postgres_connection(settings: RollupSettings) -> Any:
         password=settings.postgres_password,
         dbname=settings.postgres_db,
     )
+
+
+def _clean_str(value: Any) -> str:
+    if isinstance(value, str):
+        return value.strip()
+    return ""
+
+
+def _parse_bool(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+    return False
+
+
+def discover_dirty_dates(
+    ch_client: ClickHouseQueryClient,
+    *,
+    lookback_hours: int = 24,
+    logger: structlog.stdlib.BoundLogger | None = None,
+) -> list[str]:
+    """Return sorted ISO event_date values ingested into ClickHouse within lookback_hours."""
+    if lookback_hours < 1 or lookback_hours > 8760:
+        raise ValueError(f"lookback_hours must be between 1 and 8760 (got {lookback_hours})")
+    log = logger or configure_logging()
+    result = ch_client.query(
+        CLICKHOUSE_DISCOVER_DATES_SQL,
+        parameters={"lookback_hours": lookback_hours},
+    )
+    dates = sorted({str(row[0]) for row in result.result_rows if row and row[0]})
+    log.info(
+        "clickhouse_dirty_dates_discovered",
+        lookback_hours=lookback_hours,
+        dates_count=len(dates),
+        dates=dates,
+    )
+    return dates
+
+
+def resolve_target_dates(
+    conf: Mapping[str, Any] | None,
+    default_ds: str,
+    ch_client: ClickHouseQueryClient | None = None,
+    *,
+    logger: structlog.stdlib.BoundLogger | None = None,
+) -> list[str]:
+    """Resolve DAG run configuration into an ordered list of target UTC ISO dates."""
+    log = logger or configure_logging()
+    cfg = conf or {}
+
+    if _parse_bool(cfg.get("auto_discover")):
+        if ch_client is None:
+            raise ValueError("ClickHouse client is required when auto_discover is enabled")
+        raw_lookback = cfg.get("lookback_hours", 24)
+        lookback_hours = 24 if raw_lookback in (None, "") else int(raw_lookback)
+        discovered = discover_dirty_dates(ch_client, lookback_hours=lookback_hours, logger=log)
+        if discovered:
+            return discovered
+        log.warning(
+            "rollup_auto_discover_empty_fallback",
+            lookback_hours=lookback_hours,
+            fallback_date=default_ds,
+        )
+        return [date.fromisoformat(default_ds).isoformat()]
+
+    start_raw = _clean_str(cfg.get("start_date"))
+    end_raw = _clean_str(cfg.get("end_date"))
+    metric_raw = _clean_str(cfg.get("metric_date"))
+    raw_days = cfg.get("days")
+
+    if start_raw:
+        start = date.fromisoformat(start_raw)
+        end = date.fromisoformat(end_raw or default_ds)
+        if start > end:
+            raise ValueError(
+                f"start_date ({start.isoformat()}) must be <= end_date ({end.isoformat()})"
+            )
+        span = (end - start).days + 1
+        if span > MAX_ROLLUP_DAYS:
+            raise ValueError(
+                f"Date range spans {span} days, exceeding limit of {MAX_ROLLUP_DAYS} days"
+            )
+        return [(start + timedelta(days=offset)).isoformat() for offset in range(span)]
+
+    if raw_days not in (None, ""):
+        days = int(raw_days)
+        if days < 1 or days > MAX_ROLLUP_DAYS:
+            raise ValueError(f"days must be between 1 and {MAX_ROLLUP_DAYS} (got {days})")
+        anchor = date.fromisoformat(end_raw or metric_raw or default_ds)
+        first = anchor - timedelta(days=days - 1)
+        return [(first + timedelta(days=offset)).isoformat() for offset in range(days)]
+
+    if metric_raw:
+        return [date.fromisoformat(metric_raw).isoformat()]
+
+    return [date.fromisoformat(default_ds).isoformat()]
+
+
+def rollup_dates_to_postgres(
+    metric_dates: Sequence[str],
+    ch_client: ClickHouseQueryClient,
+    pg_conn: PostgresConnectionLike,
+    *,
+    logger: structlog.stdlib.BoundLogger | None = None,
+) -> dict[str, dict[str, int]]:
+    """Extract and atomically upsert daily summaries for every date in metric_dates."""
+    log = logger or configure_logging()
+    results: dict[str, dict[str, int]] = {}
+    for metric_date in metric_dates:
+        payload = extract_clickhouse_rollups(metric_date, ch_client, logger=log)
+        results[metric_date] = upsert_postgres_summaries(payload, pg_conn, logger=log)
+    log.info(
+        "batch_rollup_completed",
+        dates_count=len(metric_dates),
+        start_date=metric_dates[0] if metric_dates else "",
+        end_date=metric_dates[-1] if metric_dates else "",
+    )
+    return results
+
+
+def verify_rollup_quality_for_dates(
+    metric_dates: Sequence[str],
+    pg_conn: PostgresConnectionLike,
+    *,
+    logger: structlog.stdlib.BoundLogger | None = None,
+) -> dict[str, dict[str, int]]:
+    """Run cross-table reconciliation quality checks for every date in metric_dates."""
+    log = logger or configure_logging()
+    results: dict[str, dict[str, int]] = {}
+    for metric_date in metric_dates:
+        results[metric_date] = verify_rollup_quality(metric_date, pg_conn, logger=log)
+    log.info(
+        "batch_rollup_quality_verified",
+        dates_count=len(metric_dates),
+    )
+    return results
 
 
 def extract_clickhouse_rollups(

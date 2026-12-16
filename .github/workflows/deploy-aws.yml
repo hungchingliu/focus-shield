@@ -349,7 +349,7 @@ jobs:
 
             TODAY_UTC=\$(date -u +%Y-%m-%d)
             kubectl -n focus-shield exec deployment/focus-shield-airflow -- \
-              airflow dags trigger daily_screentime_rollup --logical-date "\${TODAY_UTC}T00:15:00Z" || true
+              airflow dags trigger daily_screentime_rollup --conf "{\\"metric_date\\": \\"\${TODAY_UTC}\\"}"
           fi
 
           kubectl -n focus-shield get pods,svc,ingress

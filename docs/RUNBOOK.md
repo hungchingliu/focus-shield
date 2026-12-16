@@ -216,7 +216,7 @@ kubectl -n focus-shield logs deployment/focus-shield-etl-worker --tail=30
 # 3. Trigger Airflow daily OLAP rollup DAG for today's UTC date
 TODAY_UTC=$(date -u +%Y-%m-%d)
 kubectl -n focus-shield exec deployment/focus-shield-airflow -- \
-  airflow dags trigger daily_screentime_rollup --logical-date "${TODAY_UTC}T00:15:00Z"
+  airflow dags trigger daily_screentime_rollup --conf "{\"metric_date\": \"${TODAY_UTC}\"}"
 ```
 
 ### Step 5: Open the Live Demo URLs

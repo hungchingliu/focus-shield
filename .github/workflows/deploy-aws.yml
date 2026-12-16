@@ -266,7 +266,8 @@ jobs:
         run: |
           OWNER_LOWER=$(echo "${GHCR_OWNER}" | tr '[:upper:]' '[:lower:]')
           cat <<SCRIPT > /tmp/remote_deploy.sh
-          set -euo pipefail
+          set -eu
+          export PATH="/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
           export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 
           # Wait for cloud-init to finish, then self-heal k3s/helm if initial boot missed them

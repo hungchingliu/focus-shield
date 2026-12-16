@@ -19,6 +19,11 @@ ingress:
   className: traefik
   host: ""
 
+api:
+  service:
+    type: NodePort
+    nodePort: 30088
+
 airflow:
   service:
     type: NodePort
@@ -26,4 +31,8 @@ airflow:
 
 grafana:
   anonymousEnabled: true
-  rootUrl: "http://localhost:8080/grafana/"
+  rootUrl: "http://localhost:3001/"
+  serveFromSubPath: false
+  service:
+    type: NodePort
+    nodePort: 30030

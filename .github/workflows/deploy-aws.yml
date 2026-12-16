@@ -278,7 +278,6 @@ jobs:
           S3_BUCKET: ${{ needs.apply-infra.outputs.s3_bucket_name }}
           SQS_QUEUE_NAME: ${{ needs.apply-infra.outputs.sqs_queue_name }}
           SQS_DLQ_NAME: ${{ needs.apply-infra.outputs.sqs_dlq_name }}
-          GRAFANA_ROOT_URL: ${{ needs.apply-infra.outputs.grafana_url }}/
           REPO_URL: https://github.com/${{ github.repository }}.git
           COMMIT_SHA: ${{ github.sha }}
           GHCR_OWNER: ${{ github.repository_owner }}
@@ -328,7 +327,6 @@ jobs:
             --set aws.s3Bucket="${S3_BUCKET}" \
             --set aws.sqsQueueName="${SQS_QUEUE_NAME}" \
             --set aws.sqsDlqName="${SQS_DLQ_NAME}" \
-            --set grafana.rootUrl="${GRAFANA_ROOT_URL}" \
             --set generatorJob.enabled=false \
             --atomic --timeout 8m
 
@@ -342,7 +340,6 @@ jobs:
               --set aws.s3Bucket="${S3_BUCKET}" \
               --set aws.sqsQueueName="${SQS_QUEUE_NAME}" \
               --set aws.sqsDlqName="${SQS_DLQ_NAME}" \
-              --set grafana.rootUrl="${GRAFANA_ROOT_URL}" \
               --set generatorJob.enabled=true \
               --wait --timeout 5m
 
@@ -417,21 +414,27 @@ jobs:
             echo "## FocusShield Live AWS Deployment Ready"
             echo "- **Ingress Mode**: \`${INGRESS_MODE}\`"
             echo ""
+            echo "### 1. App Plane (React UI + read-only \`/v1/*\` API)"
             if [ "${INGRESS_MODE}" = "ssm-port-forward" ]; then
-              echo "### 1. Start Encrypted SSM Port-Forwarding Tunnel (Zero Public Inbound Ports)"
               echo '```bash'
+              echo "AWS_PROFILE=focus-shield make aws-tunnel"
+              echo "# Or directly:"
               echo "${SSM_PORT_FORWARD_CMD}"
-              echo "# Or from repo root: make aws-tunnel"
               echo '```'
-              echo ""
-              echo "### 2. Open Portals Locally"
             fi
             echo "| Endpoint | URL |"
             echo "| :--- | :--- |"
             echo "| **React Screen Time UI** | ${WEB_UI_URL} |"
-            echo "| **FastAPI Swagger UI** | ${SWAGGER_UI_URL} |"
-            echo "| **Grafana Ops Dashboard** | ${GRAFANA_URL} |"
-            echo "| **Airflow DAG Ops UI** *(isolated NodePort :30080)* | \`http://localhost:8081/\` (via \`make aws-tunnel-airflow\`) |"
+            echo ""
+            echo "### 2. Private Ops & Dev Plane (Isolated NodePorts — Never on \`:80\`)"
+            echo '```bash'
+            echo "AWS_PROFILE=focus-shield make aws-tunnel-ops"
+            echo '```'
+            echo "| Endpoint | URL | Isolated NodePort |"
+            echo "| :--- | :--- | :--- |"
+            echo "| **Airflow DAG Ops UI** | http://localhost:8081/ | \`:30080\` |"
+            echo "| **Grafana Ops Dashboard** | ${GRAFANA_URL} | \`:30030\` |"
+            echo "| **FastAPI Swagger / OpenAPI** | ${SWAGGER_UI_URL} | \`:30088\` |"
             echo ""
             echo "**SSM Host Shell**: \`aws ssm start-session --region ${REGION} --target ${INSTANCE_ID}\`"
             echo ""

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ExternalLink, Shield } from "lucide-react";
+import { Shield } from "lucide-react";
 import {
   ApiClientError,
   getAppBreakdown,
@@ -207,15 +207,6 @@ export default function App() {
                   ? "API Offline"
                   : "Checking..."}
             </span>
-            <a
-              href="/docs"
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-            >
-              Swagger UI
-              <ExternalLink className="h-3.5 w-3.5 text-slate-400" />
-            </a>
           </div>
         </div>
       </header>

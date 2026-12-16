@@ -5,12 +5,16 @@ metadata:
   labels:
     {{- include "focus-shield.componentLabels" (dict "root" . "component" "api") | nindent 4 }}
 spec:
+  type: {{ .Values.api.service.type | default "ClusterIP" }}
   selector:
     {{- include "focus-shield.selectorLabels" (dict "root" . "component" "api") | nindent 4 }}
   ports:
     - name: http
       port: 8000
       targetPort: 8000
+      {{- if eq (.Values.api.service.type | default "ClusterIP") "NodePort" }}
+      nodePort: {{ .Values.api.service.nodePort | default 30088 }}
+      {{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment

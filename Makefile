@@ -1,4 +1,4 @@
-.PHONY: help sync lint format test ui-install ui-lint ui-build ui-dev up down logs verify-m1 verify-m2 verify-m3 tf-init tf-validate tf-plan aws-up aws-down aws-tunnel aws-tunnel-airflow helm-lint verify-m4
+.PHONY: help sync lint format test ui-install ui-lint ui-build ui-dev up down logs verify-m1 verify-m2 verify-m3 tf-init tf-validate tf-plan aws-up aws-down aws-tunnel aws-tunnel-ops aws-tunnel-airflow aws-tunnel-grafana aws-tunnel-api helm-lint verify-m4
 
 COMPOSE_FILE := infra/local/docker-compose.yml
 TF_DIR       := infra/terraform
@@ -67,7 +67,7 @@ aws-up: ## Provision AWS us-east-1 demo stack (S3, SQS/DLQ, IAM, EC2 k3s, $5 bud
 aws-down: ## Destroy all AWS demo resources (returns spend to $0/mo)
 	terraform -chdir=$(TF_DIR) destroy
 
-aws-tunnel: ## Open zero-ingress SSM Port Forwarding tunnel (http://localhost:8080 -> EC2:80)
+aws-tunnel: ## Open App Plane SSM tunnel (http://localhost:8080 -> EC2:80, React UI + /v1/* only)
 	@REGION="$${AWS_REGION:-ap-southeast-2}"; \
 	LOCAL_PORT="$${LOCAL_PORT:-8080}"; \
 	INSTANCE_ID=$$(aws ec2 describe-instances --region "$$REGION" \
@@ -76,15 +76,38 @@ aws-tunnel: ## Open zero-ingress SSM Port Forwarding tunnel (http://localhost:80
 	if [ -z "$$INSTANCE_ID" ] || [ "$$INSTANCE_ID" = "None" ]; then \
 	  echo "No running focus-shield-k3s-node found in $$REGION." >&2; exit 1; \
 	fi; \
-	echo "Opening SSM tunnel: http://localhost:$$LOCAL_PORT/ -> $$INSTANCE_ID:80 ($$REGION)"; \
-	echo "  Web UI:   http://localhost:$$LOCAL_PORT/"; \
-	echo "  Swagger:  http://localhost:$$LOCAL_PORT/docs"; \
-	echo "  Grafana:  http://localhost:$$LOCAL_PORT/grafana"; \
+	echo "Opening App Plane SSM tunnel: http://localhost:$$LOCAL_PORT/ -> $$INSTANCE_ID:80 ($$REGION)"; \
+	echo "  React Web UI:  http://localhost:$$LOCAL_PORT/"; \
+	echo "  (For Airflow, Grafana, and Swagger UI, run: make aws-tunnel-ops)"; \
 	aws ssm start-session --region "$$REGION" --target "$$INSTANCE_ID" \
 	  --document-name AWS-StartPortForwardingSession \
 	  --parameters "{\"portNumber\":[\"80\"],\"localPortNumber\":[\"$$LOCAL_PORT\"]}"
 
-aws-tunnel-airflow: ## Open private Ops Plane SSM tunnel for Airflow UI (http://localhost:8081 -> EC2:30080)
+aws-tunnel-ops: ## Open all Ops/Dev Plane SSM tunnels (Airflow :8081, Grafana :3001, API Swagger :8000)
+	@REGION="$${AWS_REGION:-ap-southeast-2}"; \
+	INSTANCE_ID=$$(aws ec2 describe-instances --region "$$REGION" \
+	  --filters "Name=tag:Name,Values=focus-shield-k3s-node" "Name=instance-state-name,Values=running" \
+	  --query "Reservations[0].Instances[0].InstanceId" --output text); \
+	if [ -z "$$INSTANCE_ID" ] || [ "$$INSTANCE_ID" = "None" ]; then \
+	  echo "No running focus-shield-k3s-node found in $$REGION." >&2; exit 1; \
+	fi; \
+	echo "Opening Ops & Dev Plane SSM tunnels to $$INSTANCE_ID ($$REGION) — press Ctrl+C to close all:"; \
+	echo "  Airflow:  http://localhost:8081/      (NodePort 30080)"; \
+	echo "  Grafana:  http://localhost:3001/      (NodePort 30030)"; \
+	echo "  Swagger:  http://localhost:8000/docs  (NodePort 30088)"; \
+	trap 'kill 0' INT TERM EXIT; \
+	aws ssm start-session --region "$$REGION" --target "$$INSTANCE_ID" \
+	  --document-name AWS-StartPortForwardingSession \
+	  --parameters '{"portNumber":["30080"],"localPortNumber":["8081"]}' & \
+	aws ssm start-session --region "$$REGION" --target "$$INSTANCE_ID" \
+	  --document-name AWS-StartPortForwardingSession \
+	  --parameters '{"portNumber":["30030"],"localPortNumber":["3001"]}' & \
+	aws ssm start-session --region "$$REGION" --target "$$INSTANCE_ID" \
+	  --document-name AWS-StartPortForwardingSession \
+	  --parameters '{"portNumber":["30088"],"localPortNumber":["8000"]}' & \
+	wait
+
+aws-tunnel-airflow: ## Open Ops Plane SSM tunnel for Airflow UI only (http://localhost:8081 -> EC2:30080)
 	@REGION="$${AWS_REGION:-ap-southeast-2}"; \
 	LOCAL_PORT="$${AIRFLOW_LOCAL_PORT:-8081}"; \
 	INSTANCE_ID=$$(aws ec2 describe-instances --region "$$REGION" \
@@ -97,6 +120,34 @@ aws-tunnel-airflow: ## Open private Ops Plane SSM tunnel for Airflow UI (http://
 	aws ssm start-session --region "$$REGION" --target "$$INSTANCE_ID" \
 	  --document-name AWS-StartPortForwardingSession \
 	  --parameters "{\"portNumber\":[\"30080\"],\"localPortNumber\":[\"$$LOCAL_PORT\"]}"
+
+aws-tunnel-grafana: ## Open Ops Plane SSM tunnel for Grafana only (http://localhost:3001 -> EC2:30030)
+	@REGION="$${AWS_REGION:-ap-southeast-2}"; \
+	LOCAL_PORT="$${GRAFANA_LOCAL_PORT:-3001}"; \
+	INSTANCE_ID=$$(aws ec2 describe-instances --region "$$REGION" \
+	  --filters "Name=tag:Name,Values=focus-shield-k3s-node" "Name=instance-state-name,Values=running" \
+	  --query "Reservations[0].Instances[0].InstanceId" --output text); \
+	if [ -z "$$INSTANCE_ID" ] || [ "$$INSTANCE_ID" = "None" ]; then \
+	  echo "No running focus-shield-k3s-node found in $$REGION." >&2; exit 1; \
+	fi; \
+	echo "Opening Grafana Ops SSM tunnel: http://localhost:$$LOCAL_PORT/ -> $$INSTANCE_ID:30030 ($$REGION)"; \
+	aws ssm start-session --region "$$REGION" --target "$$INSTANCE_ID" \
+	  --document-name AWS-StartPortForwardingSession \
+	  --parameters "{\"portNumber\":[\"30030\"],\"localPortNumber\":[\"$$LOCAL_PORT\"]}"
+
+aws-tunnel-api: ## Open Dev/Ops Plane SSM tunnel for FastAPI Swagger/OpenAPI (http://localhost:8000/docs -> EC2:30088)
+	@REGION="$${AWS_REGION:-ap-southeast-2}"; \
+	LOCAL_PORT="$${API_LOCAL_PORT:-8000}"; \
+	INSTANCE_ID=$$(aws ec2 describe-instances --region "$$REGION" \
+	  --filters "Name=tag:Name,Values=focus-shield-k3s-node" "Name=instance-state-name,Values=running" \
+	  --query "Reservations[0].Instances[0].InstanceId" --output text); \
+	if [ -z "$$INSTANCE_ID" ] || [ "$$INSTANCE_ID" = "None" ]; then \
+	  echo "No running focus-shield-k3s-node found in $$REGION." >&2; exit 1; \
+	fi; \
+	echo "Opening FastAPI Dev/Ops SSM tunnel: http://localhost:$$LOCAL_PORT/docs -> $$INSTANCE_ID:30088 ($$REGION)"; \
+	aws ssm start-session --region "$$REGION" --target "$$INSTANCE_ID" \
+	  --document-name AWS-StartPortForwardingSession \
+	  --parameters "{\"portNumber\":[\"30088\"],\"localPortNumber\":[\"$$LOCAL_PORT\"]}"
 
 helm-lint: ## Lint and template-check the FocusShield Helm chart
 	helm lint $(HELM_CHART)

@@ -12,13 +12,6 @@ spec:
   rules:
     - http:
         paths:
-          - path: /grafana
-            pathType: Prefix
-            backend:
-              service:
-                name: focus-shield-grafana
-                port:
-                  number: 3000
           - path: /
             pathType: Prefix
             backend:

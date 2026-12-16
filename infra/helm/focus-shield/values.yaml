@@ -83,6 +83,9 @@ api:
   replicas: 1
   imageName: focus-shield-api
   corsOrigins: "*"
+  service:
+    type: ClusterIP
+    nodePort: 30088
   resources:
     requests:
       cpu: 100m
@@ -116,7 +119,11 @@ prometheus:
 grafana:
   image: grafana/grafana:11.3.0
   anonymousEnabled: true
-  rootUrl: "%(protocol)s://%(domain)s/grafana/"
+  rootUrl: "http://localhost:3001/"
+  serveFromSubPath: false
+  service:
+    type: ClusterIP
+    nodePort: 30030
   resources:
     requests:
       cpu: 50m

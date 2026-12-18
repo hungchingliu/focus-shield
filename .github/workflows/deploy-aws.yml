@@ -328,9 +328,29 @@ jobs:
           git fetch --all --prune
           git checkout -f "${COMMIT_SHA}"
 
-          # Deploy/upgrade all workloads with failure diagnostics before rollback/cleanup
-          if ! helm upgrade --install focus-shield infra/helm/focus-shield \
+          # Apply Helm chart specs first, clear any CrashLoopBackOff StatefulSet pods so RollingUpdate never deadlocks, then wait for Ready
+          helm upgrade --install focus-shield infra/helm/focus-shield \
             -n focus-shield --create-namespace \
+            -f infra/helm/focus-shield/values-aws-demo.yaml \
+            --set global.imageRegistry="ghcr.io/${OWNER_LOWER}" \
+            --set global.imageTag="${IMAGE_TAG}" \
+            --set aws.region="${AWS_REGION}" \
+            --set aws.s3Bucket="${S3_BUCKET}" \
+            --set aws.sqsQueueName="${SQS_QUEUE_NAME}" \
+            --set aws.sqsDlqName="${SQS_DLQ_NAME}" \
+            --set generatorJob.enabled=false
+
+          for POD_INFO in \$(kubectl -n focus-shield get pods -o jsonpath='{range .items[*]}{.metadata.name}{":"}{.status.containerStatuses[0].state.waiting.reason}{" "}{end}' 2>/dev/null || true); do
+            case "\${POD_INFO}" in
+              *:CrashLoopBackOff|*:Error|*:ImagePullBackOff|*:CreateContainerConfigError)
+                echo "Deleting stuck pod \${POD_INFO%%:*} so StatefulSet/Deployment recreates with updated spec..."
+                kubectl -n focus-shield delete pod "\${POD_INFO%%:*}" --ignore-not-found || true
+                ;;
+            esac
+          done
+
+          if ! helm upgrade --install focus-shield infra/helm/focus-shield \
+            -n focus-shield \
             -f infra/helm/focus-shield/values-aws-demo.yaml \
             --set global.imageRegistry="ghcr.io/${OWNER_LOWER}" \
             --set global.imageTag="${IMAGE_TAG}" \

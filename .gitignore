@@ -25,11 +25,15 @@ localstack-data/
 clickhouse-data/
 postgres-data/
 
-# Node / React (services/web-ui)
+# Node / React (services/web-ui & services/browser-ext)
 node_modules/
 services/web-ui/dist/
 services/web-ui/.vite/
+services/browser-ext/dist/
+services/browser-ext/.test-dist/
 *.tsbuildinfo
+*.db-wal
+*.db-shm
 
 # Terraform
 .terraform/

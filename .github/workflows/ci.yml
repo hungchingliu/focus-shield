@@ -60,6 +60,28 @@ jobs:
       - name: Build React Web UI
         run: npm --prefix services/web-ui run build
 
+  browser-ext-quality:
+    name: Chrome Extension Lint, Test & Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies
+        run: npm --prefix services/browser-ext install
+
+      - name: Lint Chrome extension
+        run: npm --prefix services/browser-ext run lint
+
+      - name: Test Chrome extension
+        run: npm --prefix services/browser-ext run test
+
+      - name: Build Chrome extension
+        run: npm --prefix services/browser-ext run build
+
   terraform-validate:
     name: Terraform Format & Validate
     runs-on: ubuntu-latest
@@ -106,6 +128,15 @@ jobs:
       - name: Helm lint (AWS demo values + seed job)
         run: helm lint infra/helm/focus-shield -f infra/helm/focus-shield/values-aws-demo.yaml --set generatorJob.enabled=true
 
+      - name: Helm lint (split 3-plane ingest gateway + Zero-Trust tunnel)
+        run: |
+          helm lint infra/helm/focus-shield \
+            -f infra/helm/focus-shield/values-aws-demo.yaml \
+            --set api.mode=query \
+            --set ingestGateway.enabled=true \
+            --set cloudflareTunnel.enabled=true \
+            --set secrets.cloudflareTunnelToken=ci-dummy-token
+
       - name: Helm template render check
         run: |
           helm template focus-shield infra/helm/focus-shield \
@@ -113,15 +144,24 @@ jobs:
             --set generatorJob.enabled=true > /tmp/rendered-k8s.yaml
           grep -q "kind: StatefulSet" /tmp/rendered-k8s.yaml
           grep -q "kind: Ingress" /tmp/rendered-k8s.yaml
+          helm template focus-shield infra/helm/focus-shield \
+            -f infra/helm/focus-shield/values-aws-demo.yaml \
+            --set api.mode=query \
+            --set ingestGateway.enabled=true \
+            --set cloudflareTunnel.enabled=true \
+            --set secrets.cloudflareTunnelToken=ci-dummy-token > /tmp/rendered-k8s-split.yaml
+          grep -q "name: focus-shield-ingest" /tmp/rendered-k8s-split.yaml
+          grep -q "name: focus-shield-cloudflared" /tmp/rendered-k8s-split.yaml
 
       - name: Validate Kubernetes schemas with kubeconform
         run: |
           curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar -xz -C /usr/local/bin kubeconform
           kubeconform -strict -summary /tmp/rendered-k8s.yaml
+          kubeconform -strict -summary /tmp/rendered-k8s-split.yaml
 
   docker-build-publish:
     name: Build & Publish Container Images
-    needs: [python-quality, web-ui-quality, terraform-validate, helm-validate]
+    needs: [python-quality, web-ui-quality, browser-ext-quality, terraform-validate, helm-validate]
     runs-on: ubuntu-latest
     permissions:
       contents: read

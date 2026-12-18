@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>FocusShield Domain Tracker</title>
+    <style>
+      body {
+        margin: 0;
+        width: 300px;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: #0f172a;
+        color: #f8fafc;
+        padding: 14px;
+      }
+      .header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 12px;
+      }
+      .title {
+        font-size: 14px;
+        font-weight: 700;
+        letter-spacing: 0.01em;
+      }
+      .badge {
+        font-size: 11px;
+        font-weight: 600;
+        padding: 3px 8px;
+        border-radius: 999px;
+      }
+      .badge.online { background: #064e3b; color: #6ee7b7; }
+      .badge.offline { background: #7f1d1d; color: #fca5a5; }
+      .badge.paused { background: #78350f; color: #fcd34d; }
+      .card {
+        background: #1e293b;
+        border: 1px solid #334155;
+        border-radius: 8px;
+        padding: 10px;
+        margin-bottom: 10px;
+        font-size: 12px;
+      }
+      .row {
+        display: flex;
+        justify-content: space-between;
+        margin-bottom: 4px;
+      }
+      .muted { color: #94a3b8; }
+      label {
+        display: block;
+        font-size: 11px;
+        color: #94a3b8;
+        margin-top: 8px;
+        margin-bottom: 4px;
+      }
+      input {
+        width: 100%;
+        box-sizing: border-box;
+        background: #0f172a;
+        border: 1px solid #334155;
+        color: #f8fafc;
+        border-radius: 6px;
+        padding: 6px 8px;
+        font-size: 12px;
+      }
+      .actions {
+        display: flex;
+        gap: 8px;
+        margin-top: 10px;
+      }
+      button {
+        flex: 1;
+        border: none;
+        border-radius: 6px;
+        padding: 7px 10px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      #save-btn { background: #2563eb; color: #ffffff; }
+      #pause-btn { background: #334155; color: #f8fafc; }
+      .error {
+        color: #fca5a5;
+        font-size: 11px;
+        margin-top: 6px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="header">
+      <div class="title">FocusShield</div>
+      <span id="status-badge" class="badge offline">Offline</span>
+    </div>
+
+    <div class="card">
+      <div class="row">
+        <span class="muted">Active domain</span>
+        <strong id="active-domain">—</strong>
+      </div>
+      <div class="row">
+        <span class="muted">Buffered queue</span>
+        <strong id="queued-count">0</strong>
+      </div>
+      <div id="error-text" class="error"></div>
+    </div>
+
+    <div class="card">
+      <div class="muted">Local Edge Collector (127.0.0.1 only)</div>
+      <label for="port-input">Loopback Port</label>
+      <input id="port-input" type="number" min="1024" max="65535" value="47123" />
+
+      <label for="token-input">Local Bearer Token</label>
+      <input id="token-input" type="password" placeholder="From focus-shield-collector init" />
+
+      <div class="actions">
+        <button id="save-btn" type="button">Save</button>
+        <button id="pause-btn" type="button">Pause</button>
+      </div>
+    </div>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

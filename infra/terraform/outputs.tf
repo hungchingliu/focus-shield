@@ -87,3 +87,8 @@ output "helm_install_command" {
   description = "Run this command inside the EC2 k3s host after cloning the repo."
   value       = "helm upgrade --install focus-shield infra/helm/focus-shield -n focus-shield --create-namespace -f infra/helm/focus-shield/values-aws-demo.yaml --set global.imageRegistry=ghcr.io/${var.ghcr_owner} --set aws.region=${var.aws_region} --set aws.s3Bucket=${aws_s3_bucket.raw_logs.id} --set aws.sqsQueueName=${aws_sqs_queue.ingest_queue.name} --set aws.sqsDlqName=${aws_sqs_queue.ingest_dlq.name}"
 }
+
+output "edge_collector_iam_user_arn" {
+  description = "Optional write-only IAM user ARN for local macOS/Chrome edge collectors (create access key out-of-band; never stored in Terraform state)."
+  value       = var.enable_collector_s3_iam ? aws_iam_user.edge_collector[0].arn : ""
+}

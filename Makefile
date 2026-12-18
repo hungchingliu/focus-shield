@@ -1,4 +1,4 @@
-.PHONY: help sync lint format test ui-install ui-lint ui-build ui-dev up down logs seed-backfill stream-demo verify-m1 verify-m2 verify-m3 tf-init tf-validate tf-plan aws-up aws-down aws-tunnel aws-tunnel-ops aws-tunnel-airflow aws-tunnel-grafana aws-tunnel-api helm-lint verify-m4 verify-m6 verify-m7
+.PHONY: help sync lint format test ui-install ui-lint ui-build ui-dev ext-install ext-lint ext-test ext-build collector-init collector-run collector-status up down logs seed-backfill stream-demo verify-m1 verify-m2 verify-m3 tf-init tf-validate tf-plan aws-up aws-down aws-tunnel aws-tunnel-ops aws-tunnel-airflow aws-tunnel-grafana aws-tunnel-api helm-lint verify-m4 verify-m6 verify-m7 verify-m8
 
 COMPOSE_FILE := infra/local/docker-compose.yml
 TF_DIR       := infra/terraform
@@ -31,6 +31,27 @@ ui-build: ## Build React Web UI production bundle
 
 ui-dev: ## Start React Web UI dev server (http://localhost:5173)
 	npm --prefix services/web-ui run dev
+
+ext-install: ## Install Chrome MV3 extension dependencies
+	npm --prefix services/browser-ext install
+
+ext-lint: ## Lint Chrome MV3 extension
+	npm --prefix services/browser-ext run lint
+
+ext-test: ## Run Chrome MV3 extension unit tests
+	npm --prefix services/browser-ext run test
+
+ext-build: ## Build Chrome MV3 extension into services/browser-ext/dist/
+	npm --prefix services/browser-ext run build
+
+collector-init: ## Initialize ~/.focus-shield/config.toml (mode 0600) with local loopback token
+	uv run focus-shield-collector init
+
+collector-run: ## Run foreground macOS edge collector + Chrome loopback hub (127.0.0.1:47123)
+	uv run focus-shield-collector run
+
+collector-status: ## Show macOS edge collector config and SQLite WAL spool queue status
+	uv run focus-shield-collector status
 
 up: ## Start local Docker Compose stack (M1+)
 	docker compose -f $(COMPOSE_FILE) up -d --build
@@ -175,3 +196,6 @@ verify-m6: ## Run M6 30-day realistic backfill & Airflow auto_discover E2E verif
 
 verify-m7: ## Run M7 Redpanda streaming, SSE, read-only App Plane, DLQ & S3 bridge E2E verification
 	scripts/verify_m7_streaming.sh
+
+verify-m8: ## Run M8 macOS + Chrome collector loopback, privacy, Hot Path alerts & S3 fallback E2E verification
+	scripts/verify_m8_collectors.sh

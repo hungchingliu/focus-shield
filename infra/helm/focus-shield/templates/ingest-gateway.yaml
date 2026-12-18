@@ -1,0 +1,81 @@
+{{- if .Values.ingestGateway.enabled }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: focus-shield-ingest-secret
+  labels:
+    {{- include "focus-shield.componentLabels" (dict "root" . "component" "ingest-gateway") | nindent 4 }}
+type: Opaque
+stringData:
+  INGEST_API_KEY: {{ .Values.secrets.ingestApiKey | quote }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: focus-shield-ingest
+  labels:
+    {{- include "focus-shield.componentLabels" (dict "root" . "component" "ingest-gateway") | nindent 4 }}
+spec:
+  type: {{ .Values.ingestGateway.service.type | default "ClusterIP" }}
+  selector:
+    {{- include "focus-shield.selectorLabels" (dict "root" . "component" "ingest-gateway") | nindent 6 }}
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: focus-shield-ingest
+  labels:
+    {{- include "focus-shield.componentLabels" (dict "root" . "component" "ingest-gateway") | nindent 4 }}
+spec:
+  replicas: {{ .Values.ingestGateway.replicas }}
+  selector:
+    matchLabels:
+      {{- include "focus-shield.selectorLabels" (dict "root" . "component" "ingest-gateway") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "focus-shield.componentLabels" (dict "root" . "component" "ingest-gateway") | nindent 8 }}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: "/metrics"
+    spec:
+      containers:
+        - name: ingest-gateway
+          image: {{ printf "%s/%s:%s" .Values.global.imageRegistry .Values.api.imageName .Values.global.imageTag }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          ports:
+            - containerPort: 8000
+              name: http
+          env:
+            # Isolated Ingest Plane: strictly API_MODE=ingest with ZERO Postgres or ClickHouse secrets.
+            - name: API_MODE
+              value: "ingest"
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: focus-shield-redpanda:9092
+            - name: INGEST_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: focus-shield-ingest-secret
+                  key: INGEST_API_KEY
+            - name: API_CORS_ORIGINS
+              value: {{ .Values.ingestGateway.corsOrigins | quote }}
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 15
+            periodSeconds: 15
+          resources:
+            {{- toYaml .Values.ingestGateway.resources | nindent 12 }}
+{{- end }}

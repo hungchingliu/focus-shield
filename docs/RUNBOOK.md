@@ -252,6 +252,52 @@ Using `EC2_PUBLIC_IP` from `terraform output`:
 
 ---
 
+## 6. Real Telemetry Collectors (`macos-window` + Chrome MV3 `browser-ext`, M8)
+
+To stream real screen time from your MacBook without opening EC2 Security Group ports or storing cloud secrets in Chrome:
+
+### 6.1 Initialize & Run the macOS Edge Collector
+```bash
+# 1. Create ~/.focus-shield/config.toml (mode 0600) with a random loopback Bearer token
+make collector-init
+
+# Optional: install native pyobjc acceleration on macOS (falls back to zero-permission lsappinfo/ioreg if omitted)
+uv sync --extra macos
+
+# 2. Run foreground collector + local Chrome loopback receiver (127.0.0.1:47123)
+make collector-run
+
+# Or install as a background macOS user LaunchAgent (no sudo required):
+uv run focus-shield-collector install-launchd
+```
+
+- **Local stack (`make up`)**: Default `ingest_url = "http://localhost:8000/v1/ingest/events"` streams live to Redpanda and triggers real-time SSE alerts in `http://localhost:3000/`.
+- **Always-On `$0/mo` S3 Cold Path (when EC2 is OFF)**: Set `enable_collector_s3_iam = true` in Terraform to create the write-only IAM user `focus-shield-edge-collector` (`s3:PutObject` ONLY on `raw/macos-window/*` and `raw/browser-ext/*`), then configure `s3_bucket` and `aws_profile` in `~/.focus-shield/config.toml`. Events hold in `~/.focus-shield/spool.db` (SQLite WAL) and fall back to S3 automatically when HTTP is unreachable.
+
+### 6.2 Load the Google Chrome Manifest V3 Extension
+```bash
+make ext-install && make ext-build
+```
+1. Open `chrome://extensions` in Google Chrome and enable **Developer mode**.
+2. Click **Load unpacked** and select `services/browser-ext/dist/`.
+3. Click the **FocusShield** extension icon, paste `local_token` from `make collector-init`, and click **Save**.
+4. The extension tracks domain-only active tab intervals (no paths/queries, ignores Incognito, 60s heartbeat chunking) and posts exclusively to `http://127.0.0.1:47123/v1/browser-events`. While active, the macOS collector automatically suppresses generic `"Google Chrome"` window intervals (`dedupe_browser_apps = true`) to prevent double-counting.
+
+### 6.3 Opt-In Split 3-Plane Ingest + Outbound Zero-Trust Tunnel on AWS `k3s`
+To receive live HTTPS events on AWS while keeping `focus-shield-k3s-sg` at **0 inbound rules** and without keeping an SSM terminal open:
+```bash
+helm upgrade --install focus-shield infra/helm/focus-shield \
+  -n focus-shield \
+  -f infra/helm/focus-shield/values-aws-demo.yaml \
+  --set api.mode=query \
+  --set ingestGateway.enabled=true \
+  --set cloudflareTunnel.enabled=true \
+  --set secrets.cloudflareTunnelToken="<CLOUDFLARE_TUNNEL_TOKEN>"
+```
+Point the Cloudflare Zero Trust tunnel route exclusively to `http://focus-shield-ingest:8000` (which runs `API_MODE=ingest` with **zero PostgreSQL or ClickHouse secrets**).
+
+---
+
 ## 5. Teardown Procedure (`make aws-down`)
 
 Always tear down after your demo so idle AWS spend returns to **\$0.00/month**:

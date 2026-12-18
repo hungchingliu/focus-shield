@@ -2,7 +2,7 @@
 
 - **Date**: 2026-12-18
 - **Status**: Complete
-- **Archived Artifacts**: `docs/agent-artifacts/m7-plan.md`
+- **Archived Artifacts**: `docs/agent-artifacts/m7-plan.md`, `docs/agent-artifacts/m7-walkthrough.md`
 
 ## Goal
 Introduce a sub-second **Hot Streaming Path** powered by **Redpanda** (single-node Kafka-compatible broker) implementing a **Kappa-Lite** architecture: stateful real-time behavioral alerting, live Server-Sent Events (`SSE`) in a strictly read-only React App Plane, automatic micro-batch bridging into the M1–M6 S3 Cold Path, and modular `API_MODE=query|ingest|all` separation ready for M8 real collectors.

@@ -2,7 +2,7 @@
 
 - **Date**: 2026-12-16
 - **Status**: Complete
-- **Archived Artifacts**: `docs/agent-artifacts/m6-plan.md`
+- **Archived Artifacts**: `docs/agent-artifacts/m6-plan.md`, `docs/agent-artifacts/m6-walkthrough.md`
 
 ## Goal
 Enable full multi-day analytics (`7D`, `14D`, `30D`, and custom ranges) in FocusShield by supporting deterministic multi-day S3 backfills (with realistic weekday/weekend traffic variance), range- and dirty-date-aware Airflow rollups, opt-in Kubernetes `CronJob` ingestion, and SQS drain-synchronized CI/CD seeding.

@@ -1,4 +1,4 @@
-.PHONY: help sync lint format test ui-install ui-lint ui-build ui-dev up down logs seed-backfill stream-demo verify-m1 verify-m2 verify-m3 tf-init tf-validate tf-plan aws-up aws-down aws-tunnel aws-tunnel-ops aws-tunnel-airflow aws-tunnel-grafana aws-tunnel-api helm-lint verify-m4
+.PHONY: help sync lint format test ui-install ui-lint ui-build ui-dev up down logs seed-backfill stream-demo verify-m1 verify-m2 verify-m3 tf-init tf-validate tf-plan aws-up aws-down aws-tunnel aws-tunnel-ops aws-tunnel-airflow aws-tunnel-grafana aws-tunnel-api helm-lint verify-m4 verify-m6 verify-m7
 
 COMPOSE_FILE := infra/local/docker-compose.yml
 TF_DIR       := infra/terraform
@@ -169,3 +169,9 @@ helm-lint: ## Lint and template-check the FocusShield Helm chart
 
 verify-m4: ## Validate Terraform, Helm chart, CI workflow, and chart asset parity
 	scripts/verify_m4_iac.sh
+
+verify-m6: ## Run M6 30-day realistic backfill & Airflow auto_discover E2E verification
+	scripts/verify_m6_backfill.sh
+
+verify-m7: ## Run M7 Redpanda streaming, SSE, read-only App Plane, DLQ & S3 bridge E2E verification
+	scripts/verify_m7_streaming.sh

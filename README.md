@@ -179,6 +179,8 @@ make verify-m1     # S3 -> SQS -> ETL -> ClickHouse POC smoke test
 make verify-m2     # Airflow rollup -> PostgreSQL -> FastAPI -> React UI check
 make verify-m3     # 5 sources + ping adapter + duplicate idempotency + poison-pill & DLQ chaos
 make verify-m4     # Terraform fmt/validate + Helm lint/template (30 K8s manifests) + CI/CD check
+make verify-m6     # 30-day realistic backfill -> ClickHouse -> Airflow auto_discover -> FastAPI check
+make verify-m7     # Read-only App Plane 403 + Redpanda live SSE alerts + Kafka DLQ + S3 bridge + Prometheus
 make down          # Stop local stack and clean volumes
 ```
 
@@ -209,7 +211,7 @@ focus-shield/
 │   ├── local/                    # 11-service Docker Compose, LocalStack init, DDLs, Redpanda, Prometheus & Grafana
 │   ├── terraform/                # AWS IaC (bootstrap OIDC/state + ephemeral zero-ingress S3/SQS/k3s stack)
 │   └── helm/focus-shield/        # Self-contained Helm v3 chart deploying 10 cloud workloads + seed Job/CronJob
-├── scripts/                      # Executable milestone verification gates (verify_m1..m4)
+├── scripts/                      # Executable milestone verification gates (verify_m1..m4, m6, m7)
 └── docs/
     ├── SPEC.md                   # Authoritative architecture, schemas, streaming, API & observability spec
     ├── RUNBOOK.md                # GitHub Actions CD bootstrap, SSM tunnels, 30d backfill & stream demo guide
@@ -242,5 +244,5 @@ focus-shield/
 | **M3** | 5 Sources, Ping Adapter, Prometheus/Grafana & DLQ Chaos | [`m3-multisource-observability.md`](docs/devlog/m3-multisource-observability.md) | [`m3-plan.md`](docs/agent-artifacts/m3-plan.md) | [`m3-walkthrough.md`](docs/agent-artifacts/m3-walkthrough.md) |
 | **M4** | AWS Terraform, Helm on `k3s`, CI/CD & Runbook | [`m4-aws-iac-cicd.md`](docs/devlog/m4-aws-iac-cicd.md) | [`m4-plan.md`](docs/agent-artifacts/m4-plan.md) | [`m4-walkthrough.md`](docs/agent-artifacts/m4-walkthrough.md) |
 | **M5** | Portfolio `README.md`, Interview Guide & Diagram Polish | [`m5-portfolio-polish.md`](docs/devlog/m5-portfolio-polish.md) | [`m5-plan.md`](docs/agent-artifacts/m5-plan.md) | [`m5-walkthrough.md`](docs/agent-artifacts/m5-walkthrough.md) |
-| **M6** | 30-Day Realistic Backfill, Range/`auto_discover` Rollups & Opt-In CronJob | [`m6-backfill-range-rollups.md`](docs/devlog/m6-backfill-range-rollups.md) | [`m6-plan.md`](docs/agent-artifacts/m6-plan.md) | — |
-| **M7** | Kappa-Lite Redpanda Streaming Alerts, S3 Archiver, Modular `API_MODE` & Live SSE UI | [`m7-streaming-redpanda.md`](docs/devlog/m7-streaming-redpanda.md) | [`m7-plan.md`](docs/agent-artifacts/m7-plan.md) | — |
+| **M6** | 30-Day Realistic Backfill, Range/`auto_discover` Rollups & Opt-In CronJob | [`m6-backfill-range-rollups.md`](docs/devlog/m6-backfill-range-rollups.md) | [`m6-plan.md`](docs/agent-artifacts/m6-plan.md) | [`m6-walkthrough.md`](docs/agent-artifacts/m6-walkthrough.md) |
+| **M7** | Kappa-Lite Redpanda Streaming Alerts, S3 Archiver, Modular `API_MODE` & Live SSE UI | [`m7-streaming-redpanda.md`](docs/devlog/m7-streaming-redpanda.md) | [`m7-plan.md`](docs/agent-artifacts/m7-plan.md) | [`m7-walkthrough.md`](docs/agent-artifacts/m7-walkthrough.md) |

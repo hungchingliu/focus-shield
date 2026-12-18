@@ -44,7 +44,7 @@ spec:
       containers:
         - name: redpanda
           image: {{ .Values.redpanda.image }}
-          command:
+          args:
             - redpanda
             - start
             - --overprovisioned

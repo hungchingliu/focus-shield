@@ -7,73 +7,87 @@ Use this guide when walking through **FocusShield** live in a backend, data-plat
 ## Part 1: 10-Minute Live Demo Script
 
 ### Before the Call (2 minutes)
+Choose **Local Docker Compose (`$0`)** or **Live AWS `k3s` via Zero-Ingress SSM**:
+
 ```bash
+# Local option:
 make up
-make verify-m3
+make seed-backfill   # Seeds 30 days of realistic 5-source data + triggers Airflow auto_discover
+
+# OR AWS live option (after GitHub Actions `action: up` with seed_days=30):
+# Terminal 1 (App Plane — strictly read-only :80 -> localhost:8080):
+AWS_PROFILE=focus-shield make aws-tunnel
+# Terminal 2 (Ops & Dev Plane — Airflow :8081, Grafana :3001, Private API/Swagger :8000):
+AWS_PROFILE=focus-shield make aws-tunnel-ops
 ```
-Have 4 browser tabs open:
-1. `http://localhost:3000` (React Screen Time Dashboard)
-2. `http://localhost:8000/docs` (FastAPI OpenAPI / Swagger UI)
-3. `http://localhost:3001` (Grafana DataHub Operations Dashboard)
-4. `http://localhost:8080` (Apache Airflow `daily_screentime_rollup` DAG)
+
+Have 4 browser tabs open (AWS SSM URLs shown; locally UI is `:3000` and Airflow is `:8080`):
+1. `http://localhost:8080/` — **App Plane**: React Screen Time Dashboard (read-only)
+2. `http://localhost:3001/` — **Ops Plane**: Grafana DataHub Operations Dashboard
+3. `http://localhost:8081/` — **Ops Plane**: Apache Airflow `daily_screentime_rollup` DAG
+4. `http://localhost:8000/docs` — **Dev/Ops Plane**: FastAPI OpenAPI / Swagger UI
 
 ### Minute 0–2: Architecture & Problem Framing
-- Open [`README.md`](../README.md) and walk through the **Architecture Diagram** and **Enterprise-to-AWS Mapping Table**.
-- Key framing: *"I rebuilt the core event-driven multi-source datahub architecture I operated in production — raw object landing → event notification → ETL worker → columnar OLAP → scheduled Airflow rollups → relational serving DB → REST API + UI + observability + Terraform/Helm/CI/CD — on AWS + open-source engines so I could prove every failure mode locally at `$0` and deploy to AWS on demand for `~$0.14` per 2-hour demo."*
+- Open [`README.md`](../README.md) and walk through the **Kappa-Lite Hot + Cold Architecture Diagram** and **App Plane vs. Ops/Dev Plane table**.
+- Key framing: *"I rebuilt a production-style multi-source datahub — combining a sub-second Redpanda/Kafka Hot Path for real-time behavioral alerts with an S3 → SQS → ClickHouse → Airflow → PostgreSQL Cold Path for 30-day reconciled analytics — deployed on AWS with zero public inbound ports via SSM Port Forwarding, 2-stage OIDC GitHub Actions CD, and `$0` idle spend after teardown."*
 
-### Minute 2–4: End-User Analytics & Hybrid Serving (`PostgreSQL` + `ClickHouse`)
-- Show **React Web UI** (`http://localhost:3000`):
-  - Click a date on the **Daily Trend Line Chart** and a bar on the **Category Bar Chart** to cross-filter the **Daily App Breakdown Table** (served fast from indexed **PostgreSQL** daily rollups).
-  - Click any app row to open the **Raw Session Drawer** — explain that this specific drawer bypasses Postgres and queries **ClickHouse (`FINAL`)** directly for raw interval sessions (`started_at`, `ended_at`, `title`, `duration_sec`).
-- Click the **Swagger UI** button (`http://localhost:8000/docs`) and show the clean separation of `Analytics (PostgreSQL)` vs. `Drill-down (ClickHouse)` tag groups, pre-filled examples, and standardized `ErrorEnvelope`.
+### Minute 2–4: 30-Day Analytics, Hybrid Serving & Read-Only App Plane (`M2`, `M6`)
+- Show **React Web UI** (`http://localhost:8080/`):
+  - Toggle **7D / 14D / 30D** presets to show realistic weekday (Coding/Productivity) vs. weekend (heavy Social/Entertainment) curves backfilled across all 5 sources.
+  - Click a date on the **Daily Trend Chart** and a bar on the **Category Chart** (served fast from indexed **PostgreSQL** rollups), then click an app row to open the **Raw Session Drawer** (bypasses Postgres and queries **ClickHouse `FINAL`** directly).
+  - Highlight the **App Plane vs. Ops Plane security boundary**: `POST http://localhost:8080/v1/ingest/events` returns `403 Forbidden` on App Plane Nginx, and Airflow/Grafana/Swagger are never routed on `:80`.
 
-### Minute 4–7: Resilience Proof — 5 Sources, Zero Double-Counting & Poison-Pill DLQ
-- Show **Grafana Ops Dashboard** (`http://localhost:3001`):
-  - Point out the deliberate separation between product UI (`:3000`) and engineering ops (`:3001`).
-  - Highlight the 5 source series (`ios-screentime-mock`, `macos-window-mock`, `browser-ext-mock`, `chat-ping-mock`, `calendar-mock`), `p95` batch duration, invalid record counter, and live SQS Main vs. DLQ gauges.
-- Optionally run `make verify-m3` live (takes ~34s) or walk through [`scripts/verify_m3_resilience.sh`](../scripts/verify_m3_resilience.sh):
-  1. Re-uploads an identical batch → proves `focus_shield_etl_batches_total` increments while ClickHouse `FINAL` and Postgres `ON CONFLICT` stay 100% unchanged (0 double-counting).
-  2. Uploads a `poison_pill` batch (10 valid + 2 malformed lines) → 10 valid rows ingest, `+2` recorded in `focus_shield_etl_records_total{status="invalid"}`.
-  3. Uploads a `--corrupt-gzip` file → retried 3× by SQS → routed to `focus-shield-ingest-dlq` (`focus_shield_etl_dlq_total{reason="BadGzipFile"}` + live DLQ depth gauge) while a subsequent healthy batch ingests cleanly.
+### Minute 4–7: Live Kappa-Lite Streaming Demo (`M7`) & Cold Path Resilience (`M3`)
+- Keep React UI (`http://localhost:8080/`) visible next to your terminal and run:
+  ```bash
+  make stream-demo
+  ```
+- Point out what happens in **two speeds**:
+  1. **Hot Path (`< 1s`)**: Private `POST http://localhost:8000/v1/ingest/events` (`X-API-Key`) → Redpanda `focus_shield.events` (3 partitions, `key=device_id`) → Consumer Group A (`focus-shield-alert-engine`) evaluates sliding windows → writes idempotently to Postgres `focus_alerts` & pushes via **SSE** (`GET /v1/stream/alerts`) → 3 alerts (`doomscrolling_streak`, `ping_burst`, `late_night_guard`) appear live in React without refreshing.
+  2. **Cold Bridge (`~30s`)**: Independent Consumer Group B (`focus-shield-s3-archiver`) flushes the streamed events as `.jsonl.gz` into S3 → SQS → `etl-worker` → ClickHouse automatically (zero dual-write drift).
+- Switch to **Grafana Ops Dashboard** (`http://localhost:3001/`):
+  - Show both Cold Path panels (5 sources, `p95` batch duration, invalid poison-pill isolation, SQS Main vs. DLQ depth) and Hot Path panels (events consumed by both consumer groups, alerts fired by rule, Redpanda consumer lag returning to `0`, stream DLQ, and S3 Cold Archiver flushes).
 
-### Minute 7–10: Cloud IaC, FinOps & AI Co-Development Workflow
-- Show [`infra/terraform/compute_k3s.tf`](../infra/terraform/compute_k3s.tf) (`t4g.large` Graviton, `IMDSv2` `http_put_response_hop_limit = 2`, SSM keyless access), [`infra/terraform/budget.tf`](../infra/terraform/budget.tf) (`$5/mo` alert), [`infra/helm/focus-shield/`](../infra/helm/focus-shield/), and [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) (5-job CI with `kubeconform` + multi-arch `amd64/arm64` GHCR publishing).
-- Briefly show [`docs/SPEC.md`](SPEC.md), [`docs/adr/`](adr/), [`docs/devlog/`](devlog/), and [`AGENTS.md`](../AGENTS.md) to demonstrate disciplined, auditable AI-assisted engineering.
+### Minute 7–10: Cloud Security, FinOps & AI Co-Development Workflow (`M4`–`M7`)
+- Show [`infra/terraform/compute_k3s.tf`](../infra/terraform/compute_k3s.tf) (zero inbound SG rules by default, `IMDSv2` `hop_limit = 2`, SSM keyless access), [`.github/workflows/deploy-aws.yml`](../.github/workflows/deploy-aws.yml) (2-stage Terraform `plan` → manual approval → `apply` + keyless SSM Helm deploy + SQS drain wait + Airflow `auto_discover` trigger), and [`docs/adr/`](adr/) (`ADR-0001`, `ADR-0002`, `ADR-0005`).
+- Briefly highlight [`docs/SPEC.md`](SPEC.md), [`docs/devlog/`](devlog/) (`M0`–`M7`), and [`AGENTS.md`](../AGENTS.md) as proof of disciplined, auditable AI co-development.
 
 ---
 
 ## Part 2: Deep-Dive System Design Q&A Cheat Sheet
 
-### 1. Why use both ClickHouse AND PostgreSQL instead of one database?
-- **ClickHouse** excels at high-volume append-only raw logs, columnar compression, time-partition pruning (`toYYYYMM(event_date)`), and scanning millions of events for daily OLAP rollups or deep raw session drill-downs.
-- **PostgreSQL** excels at low-latency concurrent point lookups and transactional `INSERT ... ON CONFLICT DO UPDATE` serving for dashboard KPIs, trends, and breakdowns without putting heavy OLAP query pressure on the ingestion store.
+### 1. Why combine a Hot Streaming Path (Redpanda) with a Cold File-Drop Path (S3 → SQS)?
+- **Hot Path (Redpanda / Kafka)** answers *"What is happening right now?"* in `< 1s` using stateful per-`device_id` sliding windows (e.g., 20m doomscrolling streak, 5m ping burst).
+- **Cold Path (S3 → SQS → ETL → ClickHouse → Airflow → Postgres)** answers *"What happened across 7–30+ days with 100% reconciled accuracy?"* with 5–10× gzip compression, immutable audit replay, and exact daily reconciliation.
+- **Kappa-Lite Bridge**: Consumer Group B (`focus-shield-s3-archiver`) flushes live stream batches to S3 every 30s/50 events so streamed data enters the Cold Path without duplicating ETL logic — while 30-day historical backfills drop straight to S3 so old data doesn't fire fake live alerts.
 
-### 2. How do you guarantee zero double-counting under SQS at-least-once delivery?
-- **Ingest layer**: ClickHouse `ReplacingMergeTree(ingested_at)` keyed by `(event_date, source, device_id, event_id)` deduplicates identical `event_id`s on `FINAL` reads and background merges. Events crossing UTC midnight are split deterministically with `uuid5(NAMESPACE_URL, f"{event_id}:{segment_idx}")`.
-- **Rollup layer**: Airflow's `daily_screentime_rollup` queries ClickHouse with `FINAL` and wraps all PostgreSQL `INSERT ... ON CONFLICT (...) DO UPDATE` statements in a single transaction, followed by `verify_rollup_quality` asserting `SUM(category) == SUM(device)`.
+### 2. Why Redpanda (Kafka protocol) instead of Redis Streams — and when do you switch?
+- **Redis Streams** (~40 MiB RAM) is great below ~50k events/sec, but runs on a single main CPU thread, holds stream entries in RAM (risking OOM or trimming during consumer outages), and distributes consumer-group items round-robin rather than guaranteeing per-key partition ordering across parallel workers.
+- **Kafka / Redpanda** partitions topics by `device_id` (strict per-device ordering + horizontal parallelism), writes sequentially to disk (buffering hours/days of outage safely), and scales linearly across brokers. Redpanda gives 100% Kafka wire compatibility (`aiokafka`) without JVM/ZooKeeper overhead, fitting inside a `384M` cap on our `8 GiB` node (see [`ADR-0005`](adr/0005-kappa-lite-redpanda-streaming.md)).
 
-### 3. How do you handle poison pills without stalling the pipeline?
-Two distinct isolation tiers:
-- **Record-level malformed rows**: Validated per line via Pydantic; invalid lines log structured JSON warnings, increment `focus_shield_etl_records_total{source, status="invalid"}`, and are skipped so valid records in the same `.jsonl.gz` batch succeed.
-- **File/transport-level failures** (corrupt gzip, S3/ClickHouse outages): The worker intentionally omits `sqs.delete_message()`. SQS retries up to `maxReceiveCount = 3` and automatically moves the message to `focus-shield-ingest-dlq`, firing the `FocusShieldDlqNonEmpty` Prometheus alert while healthy messages keep flowing.
+### 3. Why keep the App Plane strictly read-only, and why `API_MODE=query|ingest|all`?
+- **3-Plane Separation**: Human browsers (`App Plane`, read-only `GET` + SSE), machine telemetry writes (`Ingest Plane`, `POST /v1/ingest/events` + `X-API-Key`), and platform operators (`Ops Plane`, Airflow/Grafana/Swagger over isolated NodePorts) have completely different auth, blast-radius, and scaling profiles.
+- **Modular Monolith → Clean Split**: Isolating `ingest.py` with zero Postgres/ClickHouse dependencies and gating routes via `API_MODE=query|ingest|all` avoids microservice CI/build sprawl on a single-node demo (`API_MODE=all` + Nginx `403` on `:80`), while allowing a 1-line Helm split into credential-isolated `query` and `ingest` pods when external collectors connect via Cloudflare Tunnel / Tailscale in M8.
 
-### 4. Why file-drop ingestion (`S3 → SQS`) instead of Kafka / Kinesis streaming?
-- **Trade-off**: File-drop batching (`.jsonl.gz` on S3 + SQS notifications) has higher latency (seconds–minutes vs. sub-second) and no strict partition-key ordering, **but** gives massive gzip compression (5–10× smaller storage/transfer), free immutable replay/backfill straight from S3, zero always-on broker cost (`~$0` vs. `$100+/mo` MSK/Kafka), and built-in DLQ handling — ideal for daily Screen Time / BI rollups.
-- **When to add streaming**: Real-time alerting (e.g., sub-second focus-limit push notifications, live anomaly detection, or stateful 5-minute sliding windows) would justify adding Kafka/Kinesis + Flink/stream consumers alongside S3 cold storage.
+### 4. Why Zero-Ingress AWS SSM Port Forwarding instead of a public IP or IP allowlist?
+- Opening `:80` with `0.0.0.0/0` exposes unauthenticated demos to automated internet scanners; maintaining a static IP allowlist (`admin_cidr`) constantly breaks on mobile hotspots / CGNAT.
+- Defaulting `admin_cidr = ""` creates **zero inbound Security Group rules** and tunnels encrypted traffic over IAM-authenticated `AWS-StartPortForwardingSession` (outbound-only `amazon-ssm-agent`) at `$0` — matching enterprise bastion-free private cluster access.
 
-### 5. How did you scale from 1 to 5 data sources with zero DB migrations?
-- Used an **OCSF-style canonical event envelope** (`RawActivityEvent`) with strongly typed core columns (`source`, `device_id`, `app_name`, `category`, `started_at`, `ended_at`, `duration_sec`) plus a flexible `metadata_json` field for source-specific attributes (`pickups`, `domain`, `attendees`, `mentions`).
-- Demonstrated **ETL-side schema adaptation** via `chat-ping-mock`, which uploads raw heartbeat pings (`RawPingEvent`) to S3 that `etl-worker` normalizes into intervals via `parse_raw_record_json()` before midnight splitting and ClickHouse insertion.
+### 5. Why use both ClickHouse AND PostgreSQL instead of one database?
+- **ClickHouse** excels at append-only raw event storage, columnar compression (~150 bytes/row compressed), partition pruning (`toYYYYMM(event_date)`), and deep raw session drill-downs.
+- **PostgreSQL** excels at low-latency concurrent point lookups (`daily_*_summary`, `focus_alerts`) and transactional `INSERT ... ON CONFLICT` serving without putting OLAP scan pressure on the ingestion store.
 
-### 6. Why track `p95` latency in Grafana instead of average latency?
-- Averages hide tail latency spikes (e.g., 95 fast batches at 20ms + 5 slow batches at 2s average only 119ms, masking user/pipeline pain).
-- `p95` (calculated via `histogram_quantile(0.95, sum by (le, source) (rate(focus_shield_etl_batch_duration_seconds_bucket[5m])))`) surfaces the worst 5% of batches/requests while remaining less noisy than `p99` at low demo QPS.
+### 6. How do you guarantee zero double-counting under at-least-once delivery?
+- **Cold Path**: ClickHouse `ReplacingMergeTree(ingested_at)` keyed by `(event_date, source, device_id, event_id)` + deterministic `uuid5` midnight UTC splitting + Airflow `FINAL` rollups + transactional Postgres `ON CONFLICT DO UPDATE` + `verify_rollup_quality` reconciliation.
+- **Hot Path**: Manual Kafka offset commits **after** side effects succeed (Postgres persist / S3 `put_object`), deterministic UUIDv5 `alert_id` with `ON CONFLICT (alert_id) DO NOTHING`, and 15-min per-`(device_id, rule_id)` cooldown deduplication.
 
-### 7. How did you size AWS compute and enforce cloud cost controls?
-- Profiled live container RSS via `docker stats`: the 8 AWS workloads + OS/`k3s` idle at `~3.40 GiB` and burst to `~4.5 GiB` during Airflow DAG runs → chose **`t4g.large`** (Graviton ARM64, 8 GiB RAM, `~$0.067/hr` = `~$0.14` per 2-hour demo) to eliminate OOM risk vs. `t4g.medium` (4 GiB).
-- Eliminated fixed hourly baselines: no EKS control plane (`~$73/mo`), no NAT Gateway (`~$32/mo`), no MWAA (`~$300/mo`).
-- Automated FinOps guardrails in Terraform: default resource tags for Cost Explorer, 7-day S3 lifecycle expiry, `$5/month` AWS Budget alert (80% actual / 100% forecasted), `force_destroy = true`, and `make aws-down` returning spend to `$0/mo`.
+### 7. How do you handle poison pills without stalling either pipeline?
+- **Cold Path (2 tiers)**: Bad JSON/schema rows inside a `.jsonl.gz` log structured warnings, increment `focus_shield_etl_records_total{status="invalid"}`, and skip so healthy rows succeed; corrupt files omit `sqs.delete_message()`, retry 3×, and redrive to `focus-shield-ingest-dlq`.
+- **Hot Path**: Malformed Kafka records route to `focus_shield.events.dlq`, increment `focus_shield_stream_dlq_total`, trigger `FocusShieldStreamDlqNonEmpty`, and commit past the bad offset so healthy events keep flowing.
 
-### 8. How do Terraform, Helm, GitHub OIDC, and AI co-development work together?
-- **CI/CD**: GitHub Actions validates Python (`ruff`, strict `mypy`, `pytest`), React (`eslint`, `vite build`), Terraform (`fmt`, `validate`), and Helm (`helm lint`, `helm template`, `kubeconform -strict`) on every PR, and publishes multi-arch (`linux/amd64,linux/arm64`) images tagged by Git SHA to GHCR on `main`. In production, Terraform and Helm split into path-filtered workflows using keyless **GitHub OIDC** (`iam.tf`), remote S3 state locking, and `--atomic` Helm upgrades (or Argo CD GitOps).
-- **AI Co-Development**: Enforced spec-first engineering (`docs/SPEC.md` + ADRs), Planning-gate approvals before edits, repo-wide boundaries (`AGENTS.md`), reusable closeout automation (`.agents/skills/devlog-commit/SKILL.md`), and executable verification scripts (`scripts/verify_m1..m4`) so every milestone is auditable and reproducible.
+### 8. Where are the capacity limits on the single-node `m7i-flex.large` (`8 GiB` RAM, `5Gi` ClickHouse PVC)?
+- A 30-day realistic demo backfill (~3,750 events) uses `< 15 MB` in ClickHouse and `< 2 MB` in Postgres (< 1% of capacity); a single personal user (~1M events/yr) fits for 10+ years.
+- The first real ceilings under multi-tenant growth are: (1) `5Gi` ClickHouse PVC (~15M–20M compressed raw rows), (2) `2Gi` ClickHouse RAM limit on wide multi-month `FINAL` scans (solve via incremental `AggregatingMergeTree` materialized views), and (3) shared `2 vCPU` contention across 10 workloads (>500 events/sec sustained → split to dedicated ClickHouse/RDS/Redpanda nodes).
+
+### 9. Why a Kubernetes `Job`/`CronJob` for the generator instead of an Airflow DAG?
+- **Producer/Consumer Decoupling**: In production, devices push telemetry to S3 or Ingest API without knowing Airflow exists. Keeping mock backfills (`Job`) and optional continuous drops (`CronJob`) as standalone K8s workloads preserves that event-driven contract, reserving Airflow for downstream OLAP rollups (`auto_discover` + reconciliation) and future pull-based SaaS connectors (like Google Calendar API).

@@ -1,7 +1,7 @@
 # FocusShield — Technical Specification (`SPEC.md`)
 
-> **Status**: Complete (M0–M5 Delivered)
-> **Scope**: End-to-end Screen Time DataHub demonstrating an event-driven AWS + Open-Source OLAP/RDB/Airflow/FastAPI/React architecture with full observability, IaC (Terraform + Helm), and CI/CD.
+> **Status**: Complete (M0–M7 Delivered)
+> **Scope**: End-to-end Kappa-Lite Hot + Cold Screen Time DataHub combining Redpanda/Kafka streaming alerts with an AWS + Open-Source OLAP/RDB/Airflow/FastAPI/React analytical pipeline, zero-ingress SSM plane separation, full observability, IaC (Terraform + Helm), and 2-stage OIDC CI/CD.
 > **Companion Docs**: [`README.md`](../README.md) · [`docs/RUNBOOK.md`](RUNBOOK.md) · [`docs/INTERVIEW_WALKTHROUGH.md`](INTERVIEW_WALKTHROUGH.md)
 
 ---
@@ -12,16 +12,24 @@ FocusShield is an Apple Screen Time–style datahub built to mirror an enterpris
 
 ```mermaid
 flowchart LR
-    Gen["Log Generator (services/generator)"] -->|"Upload .jsonl.gz"| S3["S3 Bucket: focus-shield-raw-logs"]
+    Gen["Log Generator (1-30d backfill)"] -->|"Upload .jsonl.gz"| S3["S3 Bucket: focus-shield-raw-logs"]
+    Sim["Stream Sim / Collectors"] -->|"POST /v1/ingest/events (X-API-Key)"| API["FastAPI (API_MODE=query|ingest|all)"]
+    API -->|"Produce (key=device_id)"| RP["Redpanda: focus_shield.events (3 partitions)"]
+    RP -->|"Group A: Sliding Windows"| SW["Stream Worker (services/stream-worker)"]
+    SW -.->|"Malformed"| RPDLQ["Kafka DLQ: focus_shield.events.dlq"]
+    SW -->|"Idempotent Upsert"| PG[("PostgreSQL: focus_shield")]
+    SW -->|"Publish Alert"| AT["Redpanda: focus_shield.alerts"]
+    AT -->|"SSE Push"| API
+    SW -->|"Group B: 30s / 50-event S3 Flush"| S3
     S3 -->|"ObjectCreated"| SQS["SQS Queue: focus-shield-ingest-queue"]
     SQS -.->|"After 3 failures"| DLQ["SQS DLQ: focus-shield-ingest-dlq"]
     SQS -->|"Poll, Validate, Split"| ETL["ETL Worker (services/etl-worker)"]
     ETL -->|"Batch Insert"| CH[("ClickHouse: focus_shield.raw_activity_events")]
-    Airflow["Airflow Daily DAG (daily_screentime_rollup)"] -->|"1. OLAP Rollup (FINAL)"| CH
-    Airflow -->|"2. Idempotent Upsert"| PG[("PostgreSQL: focus_shield")]
-    API["FastAPI Service (services/api)"] -->|"Trends & Summaries"| PG
+    Airflow["Airflow DAG (daily_screentime_rollup)"] -->|"1. OLAP Rollup (FINAL)"| CH
+    Airflow -->|"2. Idempotent Upsert"| PG
+    API -->|"Trends, Summaries & Alerts"| PG
     API -->|"Deep Raw Drill-down"| CH
-    UI["React Web UI (services/web-ui)"] -->|"REST JSON"| API
+    UI["React Web UI (Read-Only App Plane)"] -->|"GET /v1/* + SSE"| API
 
     subgraph Obs["Observability Plane"]
         Prom["Prometheus"]
@@ -29,6 +37,7 @@ flowchart LR
         Logs["Structured JSON Logs"]
     end
     ETL -.->|"/metrics :9101"| Prom
+    SW -.->|"/metrics :9102"| Prom
     API -.->|"/metrics :8000"| Prom
     Prom --> Graf
 ```
@@ -37,14 +46,15 @@ flowchart LR
 
 | Capability | Local Dev & Test (`infra/local/`) | AWS Cloud Demo (`infra/terraform/` + `infra/helm/`) |
 | :--- | :--- | :--- |
-| Cloud Region | `us-east-1` (emulated) | `us-east-1` (lowest-cost AWS region) |
-| Raw Storage | LocalStack S3 | Managed AWS S3 (7-day lifecycle expiry) |
-| Event Bus | LocalStack SQS + DLQ | Managed AWS SQS + DLQ |
-| OLAP Store | ClickHouse (Docker) | ClickHouse OSS (Helm on `k3s`) |
-| RDB Serving | PostgreSQL 16 (Docker) | PostgreSQL 16 (Helm on `k3s`) |
-| Orchestrator | Apache Airflow (`LocalExecutor`) | Apache Airflow (Helm on `k3s`) |
-| Compute | Docker Compose | Single EC2 Graviton (`t4g.medium` / `t4g.large`) + `k3s` |
-| Observability | Prometheus + Grafana + `structlog` JSON | Prometheus + Grafana + `structlog` JSON |
+| Cloud Region | `us-east-1` (emulated) | `ap-southeast-2` (AWS Free Plan default) / `us-east-1` (Paid Plan) |
+| Raw Storage | LocalStack S3 | Managed AWS S3 (30-day lifecycle expiry) |
+| File Event Bus | LocalStack SQS + DLQ | Managed AWS SQS + DLQ |
+| Hot Stream Broker | Redpanda `v24.2.12` (Docker, `:19092`) | Redpanda `v24.2.12` (Helm StatefulSet on `k3s`, `384M` cap) |
+| OLAP Store | ClickHouse (Docker) | ClickHouse OSS (Helm StatefulSet on `k3s`) |
+| RDB Serving | PostgreSQL 16 (Docker) | PostgreSQL 16 (Helm StatefulSet on `k3s`) |
+| Orchestrator | Apache Airflow 2.10 (`LocalExecutor`) | Apache Airflow 2.10 (Helm on `k3s`, NodePort `30080`) |
+| Compute & Access | 11-service Docker Compose | Single EC2 (`m7i-flex.large` Free Plan / `t4g.large` Paid) + `k3s`, zero-ingress AWS SSM Port Forwarding |
+| Observability | Prometheus + Grafana + `structlog` JSON | Prometheus + Grafana (NodePort `30030`) + `structlog` JSON |
 
 ---
 
@@ -57,6 +67,13 @@ All services MUST use these exact resource names (configurable via environment v
   - Example: `raw/ios-screentime-mock/dt=2026-12-14/batch-20261214T080000Z-a1b2c3d4.jsonl.gz`
 - **SQS Main Queue**: `focus-shield-ingest-queue`
 - **SQS Dead-Letter Queue**: `focus-shield-ingest-dlq` (`maxReceiveCount = 3`)
+- **Redpanda / Kafka Topics (M7)**:
+  - `focus_shield.events` (3 partitions, partitioned by `device_id`)
+  - `focus_shield.events.dlq` (1 partition, malformed stream records)
+  - `focus_shield.alerts` (1 partition, emitted alerts for live SSE fan-out)
+- **Redpanda Consumer Groups (M7)**:
+  - `focus-shield-alert-engine` (Hot Path sliding-window alerting)
+  - `focus-shield-s3-archiver` (Kappa-Lite S3 Cold Path micro-batch bridge)
 - **ClickHouse Database**: `focus_shield`
 - **ClickHouse Raw Table**: `focus_shield.raw_activity_events`
 - **PostgreSQL Database**: `focus_shield`
@@ -64,9 +81,11 @@ All services MUST use these exact resource names (configurable via environment v
   - `daily_device_summary`
   - `daily_category_summary`
   - `daily_app_summary`
+  - `focus_alerts` (M7 real-time alert history, idempotent on `alert_id`)
 - **Service Names (kebab-case for Docker/K8s/logs `service` field)**:
   - `focus-shield-generator`
   - `focus-shield-etl-worker`
+  - `focus-shield-stream-worker`
   - `focus-shield-airflow`
   - `focus-shield-api`
   - `focus-shield-web-ui`
@@ -200,20 +219,43 @@ CREATE TABLE IF NOT EXISTS daily_app_summary (
 
 CREATE INDEX IF NOT EXISTS idx_daily_app_summary_date_cat
     ON daily_app_summary (metric_date, category);
+
+CREATE TABLE IF NOT EXISTS focus_alerts (
+    alert_id        UUID PRIMARY KEY,
+    rule_id         TEXT NOT NULL,
+    severity        TEXT NOT NULL,
+    device_id       TEXT NOT NULL,
+    device_name     TEXT NOT NULL,
+    source          TEXT NOT NULL,
+    title           TEXT NOT NULL,
+    message         TEXT NOT NULL,
+    window_sec      INTEGER NOT NULL CHECK (window_sec >= 0),
+    observed_value  DOUBLE PRECISION NOT NULL CHECK (observed_value >= 0),
+    threshold_value DOUBLE PRECISION NOT NULL CHECK (threshold_value >= 0),
+    triggered_at    TIMESTAMPTZ NOT NULL,
+    metadata_json   JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_focus_alerts_triggered_at
+    ON focus_alerts (triggered_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_focus_alerts_device_rule
+    ON focus_alerts (device_id, rule_id, triggered_at DESC);
 ```
 
 > **Future Phase Extension**: When composite indices (e.g., daily Focus Score / Distraction Index) are introduced in a later phase, they will be added in a dedicated `daily_focus_indices` table without breaking any M1–M3 tables or APIs.
 
 ---
 
-## 5. Airflow Daily OLAP Pipeline (`daily_screentime_rollup`)
+## 5. Airflow Daily & Backfill OLAP Pipeline (`daily_screentime_rollup`)
 
 - **DAG ID**: `daily_screentime_rollup`
-- **Schedule**: `15 0 * * *` (00:15 UTC daily, processes Airflow `ds` = target UTC date; supports manual trigger & backfill for any date).
+- **Schedule**: `15 0 * * *` (00:15 UTC daily, processes Airflow `ds`; supports typed Airflow UI `params` for single `metric_date`, `days` window, explicit `start_date`/`end_date`, or ClickHouse `auto_discover` + `lookback_hours`).
 - **Tasks**:
-  1. `extract_clickhouse_rollups`: Runs deduplicated (`FINAL`) ClickHouse queries scoped to `event_date = toDate(%(metric_date)s)` for device, category, and app summaries.
-  2. `upsert_postgres_summaries`: Wraps `INSERT ... ON CONFLICT (...) DO UPDATE` statements in a single PostgreSQL transaction (safe for retries and late-arriving data backfills).
-  3. `verify_rollup_quality`: Asserts that for `metric_date`, `SUM(daily_category_summary.total_duration_sec) == SUM(daily_device_summary.total_duration_sec)` and no negative values exist.
+  1. `resolve_target_dates`: Resolves `dag_run.conf` / UI `params` into an ordered list of UTC dates (including `auto_discover` querying ClickHouse `raw_activity_events` for recently ingested partitions).
+  2. `rollup_dates_to_postgres`: Reuses one ClickHouse client and one PostgreSQL connection to run deduplicated (`FINAL`) extractions and atomic per-date transactional `INSERT ... ON CONFLICT (...) DO UPDATE` upserts across all target dates.
+  3. `verify_rollup_quality`: Asserts for every rolled-up date that `SUM(daily_category_summary.total_duration_sec) == SUM(daily_device_summary.total_duration_sec) == SUM(daily_app_summary.total_duration_sec)` and zero negative rows exist.
 
 ### Reference ClickHouse Rollup Query (App Summary)
 ```sql
@@ -239,20 +281,25 @@ GROUP BY event_date, device_id, source, app_name;
 ## 6. REST API Specification (`services/api` — FastAPI)
 
 - **Base URL**: `/v1` (OpenAPI docs at `/docs`, health at `/health` & `/ready`, metrics at `/metrics`).
+- **Modular Plane Support (`API_MODE=query|ingest|all`)**: `POST /v1/ingest/events` lives in an isolated router (`ingest.py`) with zero database dependencies and is blocked (`403 Forbidden`) by App Plane Nginx on `:80`.
 - **Query Routing (Hybrid)**:
-  - Trends, category breakdowns, and daily app summaries → **PostgreSQL** (fast indexed serving).
+  - Trends, category breakdowns, daily app summaries, and alert history → **PostgreSQL** (`asyncpg`).
   - Raw interval session drill-down → **ClickHouse** (partition-pruned by `event_date`, deduplicated with `FINAL`).
+  - Live alerts push → **Redpanda (`focus_shield.alerts`)** over Server-Sent Events (`text/event-stream`).
 
-| Method & Path | Store | Query Parameters | Purpose / UI Widget |
+| Method & Path | Plane / Store | Query / Auth Parameters | Purpose / UI Widget |
 | :--- | :--- | :--- | :--- |
-| `GET /health` | — | — | Liveness probe (`{"status": "ok"}`) |
-| `GET /ready` | PG + CH | — | Readiness probe verifying DB connections |
-| `GET /metrics` | — | — | Prometheus exposition format |
-| `GET /v1/devices` | PG | — | List known devices for filter dropdown |
-| `GET /v1/trends/daily` | PG | `from`, `to` (YYYY-MM-DD), `device_id` (opt) | **Line Chart**: daily total screen time & session count |
-| `GET /v1/breakdown/categories` | PG | `from`, `to`, `device_id` (opt) | **Bar Chart**: screen time by category across range |
-| `GET /v1/breakdown/apps` | PG | `date` (YYYY-MM-DD), `device_id` (opt), `category` (opt), `limit`, `offset` | **Drill-down Table**: daily app/activity rollup rows |
-| `GET /v1/drilldown/events` | CH | `date` (YYYY-MM-DD), `device_id` (opt), `app_name` (opt), `category` (opt), `limit` (default 50, max 200), `offset` | **Raw Session Drawer**: individual interval sessions (`started_at`, `ended_at`, `title`, `duration_sec`) |
+| `GET /health` | App & Ops | — | Liveness probe (`{"status": "ok"}`) |
+| `GET /ready` | App & Ops / PG + CH | — | Readiness probe verifying DB connections (skips DBs in `API_MODE=ingest`) |
+| `GET /metrics` | Ops | — | Prometheus exposition format |
+| `GET /v1/devices` | App / PG | — | List known devices for filter dropdown |
+| `GET /v1/trends/daily` | App / PG | `from`, `to` (YYYY-MM-DD), `device_id` (opt) | **Line Chart**: daily total screen time & session count |
+| `GET /v1/breakdown/categories` | App / PG | `from`, `to`, `device_id` (opt) | **Bar Chart**: screen time by category across range |
+| `GET /v1/breakdown/apps` | App / PG | `date` (YYYY-MM-DD), `device_id` (opt), `category` (opt), `limit`, `offset` | **Drill-down Table**: daily app/activity rollup rows |
+| `GET /v1/drilldown/events` | App / CH | `date` (YYYY-MM-DD), `device_id` (opt), `app_name` (opt), `category` (opt), `limit` (max 200), `offset` | **Raw Session Drawer**: individual interval sessions |
+| `GET /v1/alerts` | App / PG | `device_id`, `rule_id`, `severity`, `limit` (opt) | **Live Alerts Panel**: persisted Hot Path alerts |
+| `GET /v1/stream/alerts` | App / Redpanda | SSE (`text/event-stream`, unbuffered) | **Live Alerts Panel**: sub-second live alert push |
+| `POST /v1/ingest/events` | **Private Ingest** / Redpanda | Header `X-API-Key` (blocked `403` on App Plane `:80`) | **Hot Path Ingest**: validates & publishes raw events (`202 Accepted`) |
 
 ### Error Envelope
 All `4xx`/`5xx` API errors return a consistent JSON shape:
@@ -276,6 +323,7 @@ All `4xx`/`5xx` API errors return a consistent JSON shape:
   3. **Line Chart**: Daily screen time trend (`GET /v1/trends/daily`); clicking a data point selects that date for the table below.
   4. **Bar Chart**: Category duration breakdown (`GET /v1/breakdown/categories`); clicking a bar filters the drill-down table by category.
   5. **Drill-Down Table**: Daily apps & activities (`GET /v1/breakdown/apps`) with expandable row / drawer showing raw ClickHouse interval sessions (`GET /v1/drilldown/events`).
+  6. **Live Streaming Alerts Panel (M7)**: Strictly read-only feed loading `GET /v1/alerts` and subscribing to `GET /v1/stream/alerts` (SSE) with live connection status badge and severity pills.
 - **Separation of Concerns**:
   - **React Web UI** = end-user Screen Time product analytics.
   - **Grafana** = engineering observability & pipeline ops (throughput, latency, DLQ depth, errors).
@@ -300,6 +348,11 @@ Every Python service emits newline-delimited JSON to `stdout` (never bare `print
 - `focus_shield_etl_batch_duration_seconds{source}` (Histogram)
 - `focus_shield_api_requests_total{method, path, status_code}`
 - `focus_shield_api_request_duration_seconds{method, path}` (Histogram)
+- `focus_shield_stream_events_consumed_total{group, source, status}` (M7)
+- `focus_shield_stream_alerts_fired_total{rule_id, severity}` (M7)
+- `focus_shield_stream_dlq_total{group, reason}` (M7)
+- `focus_shield_stream_consumer_lag{group, topic, partition}` (M7 Gauge)
+- `focus_shield_stream_s3_flushes_total{status}` (M7)
 
 ---
 
@@ -313,3 +366,5 @@ Every Python service emits newline-delimited JSON to `stdout` (never bare `print
 | **M3** | Multi-source expansion (5 mock sources) + Prometheus & Grafana Ops dashboards + idempotency & DLQ chaos test | `scripts/verify_m3_resilience.sh` proves duplicate batch = 0 double-counting and poison pill → DLQ + metrics |
 | **M4** | AWS `us-east-1` Terraform (S3, SQS/DLQ, IAM, EC2 Graviton `k3s`, \$5 budget alert) + Helm charts + GitHub Actions CI/CD + `docs/RUNBOOK.md` | `terraform validate`, `helm lint`, CI green, live demo bring-up & clean `make aws-down` |
 | **M5** | Portfolio README, architecture visuals, curated `docs/devlog/` & `docs/agent-artifacts/` | Interview-ready walkthrough package |
+| **M6** | Flexible 30-day realistic backfill CLI, range/`auto_discover` Airflow rollups with typed UI `params`, opt-in K8s `CronJob`, SQS drain wait in CD | `make lint && make test` + 30-day dry-run (`150` batches) + `scripts/verify_m4_iac.sh` |
+| **M7** | Redpanda (Kafka) Kappa-Lite Hot + Cold streaming (`services/stream-worker`), `focus_alerts`, modular `API_MODE`, read-only App Plane SSE & `LiveAlertsPanel`, Hot Path Grafana panels & `ADR-0005` | `make lint && make test` (58 tests) + React `lint`/`build` + `scripts/verify_m4_iac.sh` (30 manifests) + live AWS `make stream-demo` |

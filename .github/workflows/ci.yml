@@ -131,6 +131,7 @@ jobs:
       matrix:
         service:
           - etl-worker
+          - stream-worker
           - api
           - airflow
           - web-ui

@@ -28,6 +28,13 @@ airflow:
   service:
     type: NodePort
     nodePort: 30080
+  resources:
+    requests:
+      cpu: 250m
+      memory: 768Mi
+    limits:
+      cpu: 1000m
+      memory: 2048Mi
 
 grafana:
   anonymousEnabled: true

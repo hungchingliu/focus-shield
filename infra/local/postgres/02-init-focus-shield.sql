@@ -41,3 +41,26 @@ CREATE TABLE IF NOT EXISTS daily_app_summary (
 
 CREATE INDEX IF NOT EXISTS idx_daily_app_summary_date_cat
     ON daily_app_summary (metric_date, category);
+
+CREATE TABLE IF NOT EXISTS focus_alerts (
+    alert_id        UUID PRIMARY KEY,
+    rule_id         TEXT NOT NULL,
+    severity        TEXT NOT NULL,
+    device_id       TEXT NOT NULL,
+    device_name     TEXT NOT NULL,
+    source          TEXT NOT NULL,
+    title           TEXT NOT NULL,
+    message         TEXT NOT NULL,
+    window_sec      INTEGER NOT NULL CHECK (window_sec >= 0),
+    observed_value  DOUBLE PRECISION NOT NULL CHECK (observed_value >= 0),
+    threshold_value DOUBLE PRECISION NOT NULL CHECK (threshold_value >= 0),
+    triggered_at    TIMESTAMPTZ NOT NULL,
+    metadata_json   JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_focus_alerts_triggered_at
+    ON focus_alerts (triggered_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_focus_alerts_device_rule
+    ON focus_alerts (device_id, rule_id, triggered_at DESC);

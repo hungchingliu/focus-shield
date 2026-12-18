@@ -206,6 +206,58 @@
         }
       ],
       "fieldConfig": { "defaults": { "unit": "s" } }
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Hot Path — Stream Events Consumed & Alerts Fired",
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 28 },
+      "datasource": { "type": "prometheus", "uid": "focus-shield-prom" },
+      "targets": [
+        {
+          "expr": "sum by (group) (focus_shield_stream_events_consumed_total{status=\"ok\"})",
+          "legendFormat": "consumed ({{ group }})",
+          "refId": "A"
+        },
+        {
+          "expr": "sum by (rule_id, severity) (focus_shield_stream_alerts_fired_total)",
+          "legendFormat": "alert ({{ rule_id }} / {{ severity }})",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Hot Path — Redpanda Consumer Lag by Group",
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 28 },
+      "datasource": { "type": "prometheus", "uid": "focus-shield-prom" },
+      "targets": [
+        {
+          "expr": "sum by (group) (focus_shield_stream_consumer_lag)",
+          "legendFormat": "lag ({{ group }})",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Hot Path — Stream DLQ & Kappa-Lite S3 Flushes",
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 28 },
+      "datasource": { "type": "prometheus", "uid": "focus-shield-prom" },
+      "targets": [
+        {
+          "expr": "sum by (status) (focus_shield_stream_s3_flushes_total)",
+          "legendFormat": "s3_flush ({{ status }})",
+          "refId": "A"
+        },
+        {
+          "expr": "sum by (reason) (focus_shield_stream_dlq_total)",
+          "legendFormat": "stream_dlq ({{ reason }})",
+          "refId": "B"
+        }
+      ]
     }
   ]
 }

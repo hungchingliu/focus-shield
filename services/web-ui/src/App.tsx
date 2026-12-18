@@ -14,6 +14,7 @@ import { CategoryBarChart } from "./components/CategoryBarChart";
 import { DailyTrendChart } from "./components/DailyTrendChart";
 import { FilterBar, type RangePreset } from "./components/FilterBar";
 import { KpiCards } from "./components/KpiCards";
+import { LiveAlertsPanel } from "./components/LiveAlertsPanel";
 import { RawSessionDrawer } from "./components/RawSessionDrawer";
 import type {
   AppBreakdownItem,
@@ -185,7 +186,7 @@ export default function App() {
             <div>
               <h1 className="text-base font-bold tracking-tight text-slate-900">FocusShield</h1>
               <p className="text-xs text-slate-500">
-                Screen Time DataHub • PostgreSQL Rollups + ClickHouse Drill-down
+                Screen Time DataHub • Redpanda Live Alerts + PostgreSQL Rollups + ClickHouse Drill-down
               </p>
             </div>
           </div>
@@ -243,6 +244,8 @@ export default function App() {
           categories={categories}
           totalDurationSec={totalDurationSec}
         />
+
+        <LiveAlertsPanel deviceId={deviceId || undefined} />
 
         <section className="grid grid-cols-1 gap-5 lg:grid-cols-2">
           <DailyTrendChart

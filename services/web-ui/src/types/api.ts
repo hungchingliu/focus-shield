@@ -100,3 +100,26 @@ export interface RawEventDrilldownResponse {
   offset: number;
   items: RawEventDrilldownItem[];
 }
+
+export type AlertSeverity = "info" | "warning" | "critical";
+
+export interface FocusAlertEvent {
+  alert_id: string;
+  rule_id: string;
+  severity: AlertSeverity;
+  device_id: string;
+  device_name: string;
+  source: string;
+  title: string;
+  message: string;
+  window_sec: number;
+  observed_value: number;
+  threshold_value: number;
+  triggered_at: string;
+  metadata: Record<string, unknown>;
+}
+
+export interface AlertListResponse {
+  items: FocusAlertEvent[];
+  total: number;
+}

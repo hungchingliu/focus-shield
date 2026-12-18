@@ -8,9 +8,11 @@ from typing import Annotated, Any
 
 from fastapi import FastAPI, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from prometheus_client import CONTENT_TYPE_LATEST
 
 from focus_shield.contracts import (
+    AlertListResponse,
     AppBreakdownResponse,
     CategoryBreakdownResponse,
     DailyTrendsResponse,
@@ -20,8 +22,14 @@ from focus_shield.contracts import (
     RawEventDrilldownResponse,
     ReadinessResponse,
 )
-from focus_shield_api.config import ApiSettings
+from focus_shield_api.alert_stream import AlertStreamSubscriber, KafkaAlertStreamSubscriber
+from focus_shield_api.config import ApiMode, ApiSettings
 from focus_shield_api.errors import register_exception_handlers
+from focus_shield_api.ingest import (
+    EventStreamProducer,
+    KafkaEventProducer,
+    build_ingest_router,
+)
 from focus_shield_api.logging import configure_logging
 from focus_shield_api.metrics import ApiMetrics
 from focus_shield_api.repositories import (
@@ -49,6 +57,20 @@ OPENAPI_TAGS = [
             "Partition-pruned raw activity interval sessions queried with FINAL deduplication."
         ),
     },
+    {
+        "name": "Live Alerts (Hot Path)",
+        "description": (
+            "Read-only alert history and real-time Server-Sent Events (SSE) emitted by the "
+            "Redpanda/Kafka stream alert engine."
+        ),
+    },
+    {
+        "name": "Ingest (Private Plane)",
+        "description": (
+            "Authenticated event ingestion into Redpanda/Kafka (blocked with HTTP 403 on the "
+            "read-only App Plane Nginx)."
+        ),
+    },
 ]
 
 ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
@@ -62,35 +84,80 @@ def create_app(
     settings: ApiSettings | None = None,
     pg_repo: AnalyticsRepository | None = None,
     ch_repo: DrilldownRepository | None = None,
+    event_producer: EventStreamProducer | None = None,
+    alert_subscriber: AlertStreamSubscriber | None = None,
     metrics: ApiMetrics | None = None,
 ) -> FastAPI:
     cfg = settings or ApiSettings()
     logger = configure_logging(cfg.service_name)
     api_metrics = metrics or ApiMetrics()
 
-    owns_pg = pg_repo is None
-    owns_ch = ch_repo is None
-    resolved_pg: AnalyticsRepository = pg_repo or PostgresAnalyticsRepository(
-        cfg.postgres_async_dsn
+    enable_query = cfg.api_mode in {ApiMode.ALL, ApiMode.QUERY}
+    enable_ingest = cfg.api_mode in {ApiMode.ALL, ApiMode.INGEST}
+
+    owns_pg = enable_query and pg_repo is None
+    owns_ch = enable_query and ch_repo is None
+    resolved_pg: AnalyticsRepository | None = (
+        pg_repo or PostgresAnalyticsRepository(cfg.postgres_async_dsn)
+        if enable_query
+        else None
     )
-    resolved_ch: DrilldownRepository = ch_repo or ClickHouseDrilldownRepository(
-        host=cfg.clickhouse_host,
-        port=cfg.clickhouse_port,
-        username=cfg.clickhouse_user,
-        password=cfg.clickhouse_password,
-        database=cfg.clickhouse_database,
+    resolved_ch: DrilldownRepository | None = (
+        ch_repo
+        or ClickHouseDrilldownRepository(
+            host=cfg.clickhouse_host,
+            port=cfg.clickhouse_port,
+            username=cfg.clickhouse_user,
+            password=cfg.clickhouse_password,
+            database=cfg.clickhouse_database,
+        )
+        if enable_query
+        else None
     )
-    service = AnalyticsService(pg_repo=resolved_pg, ch_repo=resolved_ch)
+    service: AnalyticsService | None = (
+        AnalyticsService(pg_repo=resolved_pg, ch_repo=resolved_ch)
+        if enable_query and resolved_pg is not None and resolved_ch is not None
+        else None
+    )
+
+    owns_producer = enable_ingest and event_producer is None
+    resolved_producer: EventStreamProducer | None = (
+        event_producer
+        or KafkaEventProducer(
+            bootstrap_servers=cfg.kafka_bootstrap_servers,
+            topic=cfg.kafka_events_topic,
+        )
+        if enable_ingest
+        else None
+    )
+    resolved_subscriber: AlertStreamSubscriber | None = (
+        alert_subscriber
+        or KafkaAlertStreamSubscriber(
+            bootstrap_servers=cfg.kafka_bootstrap_servers,
+            topic=cfg.kafka_alerts_topic,
+            heartbeat_sec=cfg.sse_heartbeat_sec,
+            logger=logger,
+        )
+        if enable_query
+        else None
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        logger.info("api_starting", port=cfg.api_port)
+        logger.info("api_starting", port=cfg.api_port, api_mode=cfg.api_mode.value)
+        if owns_producer and resolved_producer is not None and cfg.kafka_bootstrap_servers:
+            try:
+                await resolved_producer.start()
+            except Exception as exc:
+                logger.warning("kafka_producer_startup_deferred", error=str(exc))
         try:
             yield
         finally:
-            if owns_pg:
+            if owns_producer and resolved_producer is not None:
+                await resolved_producer.stop()
+            if owns_pg and resolved_pg is not None:
                 await resolved_pg.close()
-            if owns_ch:
+            if owns_ch and resolved_ch is not None:
                 await resolved_ch.close()
             logger.info("api_stopped")
 
@@ -166,10 +233,12 @@ def create_app(
         response_model=ReadinessResponse,
         tags=["Operations"],
         summary="Readiness probe",
-        description="Verifies live connectivity to both PostgreSQL and ClickHouse.",
+        description="Verifies live connectivity to configured datastores.",
         responses={503: {"model": ErrorEnvelope, "description": "Dependency unavailable."}},
     )
     async def ready() -> ReadinessResponse:
+        if service is None:
+            return ReadinessResponse(status="ok", postgres="skipped", clickhouse="skipped")
         return await service.check_readiness()
 
     @app.get(
@@ -181,6 +250,21 @@ def create_app(
     async def prometheus_metrics() -> Response:
         return Response(content=api_metrics.render(), media_type=CONTENT_TYPE_LATEST)
 
+    if enable_ingest and resolved_producer is not None:
+        app.include_router(
+            build_ingest_router(
+                settings=cfg,
+                producer=resolved_producer,
+                logger=logger,
+            )
+        )
+
+    if not enable_query or service is None or resolved_subscriber is None:
+        return app
+
+    active_service = service
+    active_subscriber = resolved_subscriber
+
     @app.get(
         "/v1/devices",
         response_model=DeviceListResponse,
@@ -189,7 +273,7 @@ def create_app(
         description="Returns distinct devices available in daily PostgreSQL rollups.",
     )
     async def list_devices() -> DeviceListResponse:
-        return await service.list_devices()
+        return await active_service.list_devices()
 
     @app.get(
         "/v1/trends/daily",
@@ -227,7 +311,7 @@ def create_app(
             ),
         ] = None,
     ) -> DailyTrendsResponse:
-        return await service.get_daily_trends(
+        return await active_service.get_daily_trends(
             start_date=from_date,
             end_date=to_date,
             device_id=device_id,
@@ -269,7 +353,7 @@ def create_app(
             ),
         ] = None,
     ) -> CategoryBreakdownResponse:
-        return await service.get_category_breakdown(
+        return await active_service.get_category_breakdown(
             start_date=from_date,
             end_date=to_date,
             device_id=device_id,
@@ -312,7 +396,7 @@ def create_app(
             Query(ge=0, description="Pagination offset."),
         ] = 0,
     ) -> AppBreakdownResponse:
-        return await service.get_app_breakdown(
+        return await active_service.get_app_breakdown(
             metric_date=metric_date,
             device_id=device_id,
             category=category,
@@ -361,13 +445,55 @@ def create_app(
             Query(ge=0, description="Pagination offset."),
         ] = 0,
     ) -> RawEventDrilldownResponse:
-        return await service.get_raw_events(
+        return await active_service.get_raw_events(
             metric_date=metric_date,
             device_id=device_id,
             app_name=app_name,
             category=category,
             limit=limit,
             offset=offset,
+        )
+
+    @app.get(
+        "/v1/alerts",
+        response_model=AlertListResponse,
+        tags=["Live Alerts (Hot Path)"],
+        summary="Recent real-time behavioral alerts",
+        description=(
+            "Returns persisted real-time alerts emitted by the Redpanda/Kafka stream alert engine."
+        ),
+    )
+    async def get_alerts(
+        device_id: Annotated[str | None, Query(description="Optional device filter.")] = None,
+        rule_id: Annotated[str | None, Query(description="Optional rule_id filter.")] = None,
+        severity: Annotated[str | None, Query(description="Optional severity filter.")] = None,
+        limit: Annotated[int, Query(ge=1, le=200, description="Max alerts to return.")] = 20,
+    ) -> AlertListResponse:
+        return await active_service.list_alerts(
+            device_id=device_id,
+            rule_id=rule_id,
+            severity=severity,
+            limit=limit,
+        )
+
+    @app.get(
+        "/v1/stream/alerts",
+        tags=["Live Alerts (Hot Path)"],
+        summary="Live alert stream (Server-Sent Events)",
+        description=(
+            "Read-only `text/event-stream` endpoint pushing live `FocusAlertEvent` updates "
+            "as soon as they are emitted to Redpanda topic `focus_shield.alerts`."
+        ),
+    )
+    async def stream_alerts(request: Request) -> StreamingResponse:
+        return StreamingResponse(
+            active_subscriber.subscribe(request),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
         )
 
     return app

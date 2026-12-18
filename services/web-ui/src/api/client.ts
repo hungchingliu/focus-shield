@@ -1,4 +1,5 @@
 import type {
+  AlertListResponse,
   AppBreakdownResponse,
   CategoryBreakdownResponse,
   DailyTrendsResponse,
@@ -116,4 +117,22 @@ export function getRawEvents(args: {
     limit: args.limit ?? 50,
     offset: args.offset ?? 0,
   });
+}
+
+export function getAlerts(args?: {
+  deviceId?: string;
+  ruleId?: string;
+  severity?: string;
+  limit?: number;
+}): Promise<AlertListResponse> {
+  return fetchJson<AlertListResponse>("/v1/alerts", {
+    device_id: args?.deviceId,
+    rule_id: args?.ruleId,
+    severity: args?.severity,
+    limit: args?.limit ?? 10,
+  });
+}
+
+export function getAlertStreamUrl(): string {
+  return `${API_BASE}/v1/stream/alerts`;
 }

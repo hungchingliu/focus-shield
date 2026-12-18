@@ -9,6 +9,7 @@ dependencies = [
     "focus-shield-contracts",
     "focus-shield-etl-worker",
     "focus-shield-generator",
+    "focus-shield-stream-worker",
 ]
 
 [dependency-groups]
@@ -26,6 +27,7 @@ members = [
     "libs/contracts",
     "services/generator",
     "services/etl-worker",
+    "services/stream-worker",
     "services/airflow",
     "services/api",
 ]
@@ -34,6 +36,7 @@ members = [
 focus-shield-contracts = { workspace = true }
 focus-shield-generator = { workspace = true }
 focus-shield-etl-worker = { workspace = true }
+focus-shield-stream-worker = { workspace = true }
 focus-shield-airflow = { workspace = true }
 focus-shield-api = { workspace = true }
 
@@ -50,6 +53,7 @@ known-first-party = [
     "focus_shield",
     "focus_shield_generator",
     "focus_shield_etl",
+    "focus_shield_stream",
     "focus_shield_airflow",
     "focus_shield_api",
 ]
@@ -67,6 +71,7 @@ mypy_path = [
     "libs/contracts",
     "services/generator/src",
     "services/etl-worker/src",
+    "services/stream-worker/src",
     "services/airflow/src",
     "services/api/src",
 ]
@@ -74,6 +79,8 @@ exclude = ["^infra/", "^services/web-ui/"]
 
 [[tool.mypy.overrides]]
 module = [
+    "aiokafka",
+    "aiokafka.*",
     "clickhouse_connect",
     "clickhouse_connect.*",
     "airflow.*",

@@ -5,6 +5,7 @@ from datetime import date
 from fastapi import status
 
 from focus_shield.contracts import (
+    AlertListResponse,
     AppBreakdownResponse,
     CategoryBreakdownResponse,
     DailyTrendsResponse,
@@ -155,3 +156,19 @@ class AnalyticsService:
             offset=offset,
             items=items,
         )
+
+    async def list_alerts(
+        self,
+        *,
+        device_id: str | None = None,
+        rule_id: str | None = None,
+        severity: str | None = None,
+        limit: int = 50,
+    ) -> AlertListResponse:
+        items, total = await self._pg_repo.list_alerts(
+            device_id=device_id,
+            rule_id=rule_id,
+            severity=severity,
+            limit=limit,
+        )
+        return AlertListResponse(items=items, total=total)

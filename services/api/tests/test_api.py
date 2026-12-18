@@ -1,18 +1,24 @@
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime
 from uuid import UUID
 
+from fastapi import Request
 from fastapi.testclient import TestClient
 
 from focus_shield.contracts import (
+    AlertRuleId,
+    AlertSeverity,
     AppBreakdownItem,
     CategoryBreakdownItem,
     DailyTrendPoint,
     DeviceItem,
+    FocusAlertEvent,
     RawEventDrilldownItem,
 )
 from focus_shield_api.app import create_app
+from focus_shield_api.config import ApiMode, ApiSettings
 from focus_shield_api.metrics import ApiMetrics
 
 
@@ -93,6 +99,39 @@ class FakePostgresRepo:
         if category is not None:
             items = [i for i in items if i.category == category]
         return items[offset : offset + limit], len(items)
+
+    async def list_alerts(
+        self,
+        *,
+        device_id: str | None = None,
+        rule_id: str | None = None,
+        severity: str | None = None,
+        limit: int = 50,
+    ) -> tuple[list[FocusAlertEvent], int]:
+        items = [
+            FocusAlertEvent(
+                alert_id=UUID("550e8400-e29b-41d4-a716-446655440777"),
+                rule_id=AlertRuleId.DOOMSCROLLING_STREAK,
+                severity=AlertSeverity.WARNING,
+                device_id="iphone-15-pro",
+                device_name="iPhone 15 Pro",
+                source="ios-screentime-mock",
+                title="Doomscrolling streak detected",
+                message="22.0m of Social/Entertainment in rolling 30m window",
+                window_sec=1800,
+                observed_value=1320.0,
+                threshold_value=1200.0,
+                triggered_at=datetime(2026, 12, 18, 14, 0, 0, tzinfo=UTC),
+                metadata={"last_app": "Instagram"},
+            )
+        ]
+        if device_id is not None:
+            items = [i for i in items if i.device_id == device_id]
+        if rule_id is not None:
+            items = [i for i in items if i.rule_id.value == rule_id]
+        if severity is not None:
+            items = [i for i in items if i.severity.value == severity]
+        return items[:limit], len(items)
 
 
 class FakeClickHouseRepo:
@@ -236,3 +275,115 @@ def test_prometheus_metrics_increment_with_route_template() -> None:
     assert "focus_shield_api_requests_total" in metrics_res.text
     assert 'path="/v1/devices"' in metrics_res.text
     assert "focus_shield_api_request_duration_seconds" in metrics_res.text
+
+
+class _FakeProducer:
+    def __init__(self) -> None:
+        self.published: list[tuple[str, str]] = []
+
+    async def start(self) -> None:
+        return None
+
+    async def stop(self) -> None:
+        return None
+
+    async def publish_event(self, *, key: str, raw_json: str) -> int:
+        self.published.append((key, raw_json))
+        return 1
+
+
+class _FakeAlertSubscriber:
+    async def subscribe(self, request: Request) -> AsyncIterator[str]:
+        yield ": connected\n\n"
+        yield 'event: alert\ndata: {"rule_id":"ping_burst"}\n\n'
+
+
+def test_ingest_alerts_and_sse_endpoints() -> None:
+    producer = _FakeProducer()
+    app = create_app(
+        settings=ApiSettings(ingest_api_key="secret-test-key"),
+        pg_repo=FakePostgresRepo(),
+        ch_repo=FakeClickHouseRepo(),
+        event_producer=producer,
+        alert_subscriber=_FakeAlertSubscriber(),
+        metrics=ApiMetrics(),
+    )
+    client = TestClient(app)
+
+    # Auth required
+    unauth = client.post("/v1/ingest/events", json={"events": [{"bad": True}]})
+    assert unauth.status_code == 401
+    assert unauth.json()["error"]["code"] == "INVALID_API_KEY"
+
+    # Invalid event payload rejected
+    bad = client.post(
+        "/v1/ingest/events",
+        headers={"X-API-Key": "secret-test-key"},
+        json={"events": [{"not_valid": 1}]},
+    )
+    assert bad.status_code == 400
+    assert bad.json()["error"]["code"] == "INVALID_EVENT_PAYLOAD"
+
+    # Valid event published keyed by device_id
+    valid_event = {
+        "event_id": "550e8400-e29b-41d4-a716-446655440888",
+        "source": "ios-screentime-mock",
+        "device_id": "iphone-15-pro",
+        "device_name": "iPhone 15 Pro",
+        "app_name": "Instagram",
+        "title": "Reels",
+        "category": "Social",
+        "started_at": "2026-12-18T14:00:00Z",
+        "ended_at": "2026-12-18T14:15:00Z",
+        "duration_sec": 900,
+        "metadata": {},
+    }
+    ok = client.post(
+        "/v1/ingest/events",
+        headers={"X-API-Key": "secret-test-key"},
+        json={"events": [valid_event]},
+    )
+    assert ok.status_code == 202
+    assert ok.json() == {"accepted": 1, "topic": "focus_shield.events", "partitions": [1]}
+    assert len(producer.published) == 1
+    assert producer.published[0][0] == "iphone-15-pro"
+
+    # Historical alerts query
+    alerts = client.get("/v1/alerts?rule_id=doomscrolling_streak")
+    assert alerts.status_code == 200
+    assert alerts.json()["total"] == 1
+    assert alerts.json()["items"][0]["rule_id"] == "doomscrolling_streak"
+
+    # SSE live alert stream
+    sse = client.get("/v1/stream/alerts")
+    assert sse.status_code == 200
+    assert "text/event-stream" in sse.headers["content-type"]
+    assert 'event: alert\ndata: {"rule_id":"ping_burst"}' in sse.text
+
+
+def test_api_mode_query_and_ingest_isolation() -> None:
+    query_client = TestClient(
+        create_app(
+            settings=ApiSettings(api_mode=ApiMode.QUERY),
+            pg_repo=FakePostgresRepo(),
+            ch_repo=FakeClickHouseRepo(),
+            alert_subscriber=_FakeAlertSubscriber(),
+            metrics=ApiMetrics(),
+        )
+    )
+    assert query_client.get("/v1/devices").status_code == 200
+    assert query_client.post("/v1/ingest/events", json={"events": []}).status_code == 404
+
+    ingest_client = TestClient(
+        create_app(
+            settings=ApiSettings(api_mode=ApiMode.INGEST, ingest_api_key="k"),
+            event_producer=_FakeProducer(),
+            metrics=ApiMetrics(),
+        )
+    )
+    assert ingest_client.get("/ready").json() == {
+        "status": "ok",
+        "postgres": "skipped",
+        "clickhouse": "skipped",
+    }
+    assert ingest_client.get("/v1/devices").status_code == 404

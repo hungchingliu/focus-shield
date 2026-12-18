@@ -30,3 +30,23 @@ groups:
         annotations:
           summary: "FocusShield API returning 5xx server errors"
           description: "{{ $value }} HTTP 5xx responses recorded in the last 5 minutes."
+
+      - alert: FocusShieldStreamDlqNonEmpty
+        expr: sum(increase(focus_shield_stream_dlq_total[5m])) > 0
+        for: 15s
+        labels:
+          severity: warning
+          service: focus-shield-stream-worker
+        annotations:
+          summary: "FocusShield Redpanda stream DLQ received malformed records"
+          description: "{{ $value }} malformed stream record(s) routed to focus_shield.events.dlq in the last 5 minutes."
+
+      - alert: FocusShieldStreamConsumerLagHigh
+        expr: sum by (group) (focus_shield_stream_consumer_lag) > 500
+        for: 1m
+        labels:
+          severity: warning
+          service: focus-shield-stream-worker
+        annotations:
+          summary: "FocusShield Redpanda consumer lag elevated"
+          description: "Consumer group {{ $labels.group }} is lagging by {{ $value }} messages."

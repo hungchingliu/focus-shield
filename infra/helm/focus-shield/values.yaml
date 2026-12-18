@@ -25,12 +25,14 @@ secrets:
   airflowSecretKey: focus-shield-k3s-demo-secret-change-me
   grafanaAdminUser: admin
   grafanaAdminPassword: admin_demo_change_me
+  ingestApiKey: focus-shield-ingest-dev-key
 
 persistence:
   enabled: true
   storageClassName: local-path
   clickhouseSize: 5Gi
   postgresSize: 5Gi
+  redpandaSize: 2Gi
 
 clickhouse:
   image: clickhouse/clickhouse-server:24.8-alpine
@@ -81,6 +83,7 @@ airflow:
 
 api:
   replicas: 1
+  mode: all
   imageName: focus-shield-api
   corsOrigins: "*"
   service:
@@ -92,6 +95,30 @@ api:
       memory: 128Mi
     limits:
       cpu: 500m
+      memory: 384Mi
+
+redpanda:
+  image: docker.redpanda.com/redpandadata/redpanda:v24.2.12
+  memoryCap: 512M
+  resources:
+    requests:
+      cpu: 150m
+      memory: 512Mi
+    limits:
+      cpu: 600m
+      memory: 1Gi
+
+streamWorker:
+  replicas: 1
+  imageName: focus-shield-stream-worker
+  s3FlushMaxEvents: 50
+  s3FlushIntervalSec: 30
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 400m
       memory: 384Mi
 
 webUi:

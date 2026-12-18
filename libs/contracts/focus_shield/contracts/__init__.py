@@ -27,9 +27,21 @@ from focus_shield.contracts.messaging import (
     build_raw_s3_key,
     parse_s3_event_notification,
 )
+from focus_shield.contracts.streaming import (
+    AlertListResponse,
+    AlertRuleId,
+    AlertSeverity,
+    FocusAlertEvent,
+    StreamIngestRequest,
+    StreamIngestResponse,
+    build_deterministic_alert_id,
+)
 
 __all__ = [
     "ActivityCategory",
+    "AlertListResponse",
+    "AlertRuleId",
+    "AlertSeverity",
     "AppBreakdownItem",
     "AppBreakdownResponse",
     "CategoryBreakdownItem",
@@ -40,6 +52,7 @@ __all__ = [
     "DeviceListResponse",
     "ErrorDetail",
     "ErrorEnvelope",
+    "FocusAlertEvent",
     "HealthResponse",
     "RawActivityEvent",
     "RawEventDrilldownItem",
@@ -47,6 +60,9 @@ __all__ = [
     "RawPingEvent",
     "ReadinessResponse",
     "S3ObjectRef",
+    "StreamIngestRequest",
+    "StreamIngestResponse",
+    "build_deterministic_alert_id",
     "build_raw_s3_key",
     "normalize_ping_to_interval",
     "parse_raw_record_json",

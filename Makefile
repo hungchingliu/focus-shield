@@ -1,4 +1,4 @@
-.PHONY: help sync lint format test ui-install ui-lint ui-build ui-dev up down logs seed-backfill verify-m1 verify-m2 verify-m3 tf-init tf-validate tf-plan aws-up aws-down aws-tunnel aws-tunnel-ops aws-tunnel-airflow aws-tunnel-grafana aws-tunnel-api helm-lint verify-m4
+.PHONY: help sync lint format test ui-install ui-lint ui-build ui-dev up down logs seed-backfill stream-demo verify-m1 verify-m2 verify-m3 tf-init tf-validate tf-plan aws-up aws-down aws-tunnel aws-tunnel-ops aws-tunnel-airflow aws-tunnel-grafana aws-tunnel-api helm-lint verify-m4
 
 COMPOSE_FILE := infra/local/docker-compose.yml
 TF_DIR       := infra/terraform
@@ -51,6 +51,9 @@ seed-backfill: ## Backfill N days (default SEED_DAYS=30) into local stack and tr
 	echo "Triggering Airflow daily_screentime_rollup with auto_discover=true..."; \
 	docker compose -f $(COMPOSE_FILE) exec -T airflow \
 	  airflow dags trigger daily_screentime_rollup --conf '{"auto_discover": true, "lookback_hours": 24}'
+
+stream-demo: ## Trigger live Hot Path alert bursts via private API (http://localhost:8000, works locally or over aws-tunnel-ops)
+	uv run focus-shield-stream-sim --scenario "$${SCENARIO:-all}" --target api --api-url "$${FOCUS_SHIELD_API_URL:-http://localhost:8000}"
 
 verify-m1: ## Run M1 end-to-end POC smoke test
 	scripts/verify_m1_poc.sh

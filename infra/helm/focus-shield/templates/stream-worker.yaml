@@ -1,0 +1,89 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: focus-shield-stream-worker
+  labels:
+    {{- include "focus-shield.componentLabels" (dict "root" . "component" "stream-worker") | nindent 4 }}
+spec:
+  selector:
+    {{- include "focus-shield.selectorLabels" (dict "root" . "component" "stream-worker") | nindent 4 }}
+  ports:
+    - name: metrics
+      port: 9102
+      targetPort: 9102
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: focus-shield-stream-worker
+  labels:
+    {{- include "focus-shield.componentLabels" (dict "root" . "component" "stream-worker") | nindent 4 }}
+spec:
+  replicas: {{ .Values.streamWorker.replicas }}
+  selector:
+    matchLabels:
+      {{- include "focus-shield.selectorLabels" (dict "root" . "component" "stream-worker") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "focus-shield.componentLabels" (dict "root" . "component" "stream-worker") | nindent 8 }}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9102"
+        prometheus.io/path: "/metrics"
+    spec:
+      containers:
+        - name: stream-worker
+          image: {{ printf "%s/%s:%s" .Values.global.imageRegistry .Values.streamWorker.imageName .Values.global.imageTag }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          ports:
+            - containerPort: 9102
+              name: metrics
+          env:
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: focus-shield-redpanda:9092
+            - name: AWS_REGION
+              value: {{ .Values.aws.region | quote }}
+            - name: AWS_ENDPOINT_URL
+              value: {{ .Values.aws.endpointUrl | quote }}
+            - name: S3_BUCKET
+              value: {{ .Values.aws.s3Bucket | quote }}
+            - name: POSTGRES_HOST
+              value: focus-shield-postgres
+            - name: POSTGRES_PORT
+              value: "5432"
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: focus-shield-credentials
+                  key: POSTGRES_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: focus-shield-credentials
+                  key: POSTGRES_PASSWORD
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef:
+                  name: focus-shield-credentials
+                  key: POSTGRES_DB
+            - name: STREAM_METRICS_PORT
+              value: "9102"
+            - name: S3_FLUSH_MAX_EVENTS
+              value: {{ .Values.streamWorker.s3FlushMaxEvents | quote }}
+            - name: S3_FLUSH_INTERVAL_SEC
+              value: {{ .Values.streamWorker.s3FlushIntervalSec | quote }}
+          readinessProbe:
+            httpGet:
+              path: /metrics
+              port: 9102
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /metrics
+              port: 9102
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.streamWorker.resources | nindent 12 }}

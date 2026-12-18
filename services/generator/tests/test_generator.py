@@ -18,6 +18,11 @@ from focus_shield_generator.mock_data import (
     resolve_daily_count,
     resolve_effective_profile,
 )
+from focus_shield_generator.stream_sim import (
+    StreamScenario,
+    build_scenario_payloads,
+)
+from focus_shield_generator.stream_sim import main as stream_sim_main
 from focus_shield_generator.uploader import gzip_jsonl_lines, upload_batch_to_s3
 
 
@@ -263,4 +268,19 @@ def test_cli_multi_day_backfill_uploads_partitioned_keys(
         "raw/calendar-mock/dt=2026-12-16/backfill-test-20261216-calendar-mock.jsonl.gz"
         in keys
     )
+
+
+def test_stream_sim_scenario_payloads_and_dry_run() -> None:
+    all_records = build_scenario_payloads(StreamScenario.ALL)
+    # 3 doomscrolling + 12 ping_burst + 1 late_night = 16 valid stream records
+    assert len(all_records) == 16
+    for _key, raw_json in all_records:
+        parsed = parse_raw_record_json(raw_json)
+        assert parsed.device_id == _key
+
+    poison = build_scenario_payloads(StreamScenario.POISON_PILL)
+    assert len(poison) == 1
+    assert poison[0][1].startswith("{corrupt")
+
+    assert stream_sim_main(["--scenario", "all", "--dry-run"]) == 0
 

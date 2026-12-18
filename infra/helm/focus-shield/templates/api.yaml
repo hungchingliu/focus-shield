@@ -82,6 +82,15 @@ spec:
                 secretKeyRef:
                   name: focus-shield-credentials
                   key: CLICKHOUSE_DATABASE
+            - name: API_MODE
+              value: {{ .Values.api.mode | default "all" | quote }}
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: focus-shield-redpanda:9092
+            - name: INGEST_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: focus-shield-credentials
+                  key: INGEST_API_KEY
             - name: API_CORS_ORIGINS
               value: {{ .Values.api.corsOrigins | quote }}
           readinessProbe:

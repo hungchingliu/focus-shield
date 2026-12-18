@@ -1,16 +1,22 @@
 from __future__ import annotations
 
+import json
 from datetime import date
 from typing import Any, Protocol
+from uuid import UUID
 
 from sqlalchemy import text
+from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from focus_shield.contracts import (
+    AlertRuleId,
+    AlertSeverity,
     AppBreakdownItem,
     CategoryBreakdownItem,
     DailyTrendPoint,
     DeviceItem,
+    FocusAlertEvent,
 )
 
 
@@ -38,6 +44,14 @@ class AnalyticsRepository(Protocol):
         limit: int = 50,
         offset: int = 0,
     ) -> tuple[list[AppBreakdownItem], int]: ...
+    async def list_alerts(
+        self,
+        *,
+        device_id: str | None = None,
+        rule_id: str | None = None,
+        severity: str | None = None,
+        limit: int = 50,
+    ) -> tuple[list[FocusAlertEvent], int]: ...
 
 
 _LIST_DEVICES_SQL = text("""
@@ -290,4 +304,86 @@ class PostgresAnalyticsRepository:
             )
             for r in rows
         ]
+        return items, total
+
+    async def list_alerts(
+        self,
+        *,
+        device_id: str | None = None,
+        rule_id: str | None = None,
+        severity: str | None = None,
+        limit: int = 50,
+    ) -> tuple[list[FocusAlertEvent], int]:
+        filter_params: dict[str, Any] = {
+            "device_id": device_id,
+            "rule_id": rule_id,
+            "severity": severity,
+        }
+        row_params = {**filter_params, "limit": limit}
+        count_sql = text("""
+            SELECT COUNT(*)::INTEGER
+            FROM focus_alerts
+            WHERE (CAST(:device_id AS TEXT) IS NULL OR device_id = CAST(:device_id AS TEXT))
+              AND (CAST(:rule_id AS TEXT) IS NULL OR rule_id = CAST(:rule_id AS TEXT))
+              AND (CAST(:severity AS TEXT) IS NULL OR severity = CAST(:severity AS TEXT))
+        """)
+        rows_sql = text("""
+            SELECT
+                alert_id,
+                rule_id,
+                severity,
+                device_id,
+                device_name,
+                source,
+                title,
+                message,
+                window_sec,
+                observed_value,
+                threshold_value,
+                triggered_at,
+                metadata_json
+            FROM focus_alerts
+            WHERE (CAST(:device_id AS TEXT) IS NULL OR device_id = CAST(:device_id AS TEXT))
+              AND (CAST(:rule_id AS TEXT) IS NULL OR rule_id = CAST(:rule_id AS TEXT))
+              AND (CAST(:severity AS TEXT) IS NULL OR severity = CAST(:severity AS TEXT))
+            ORDER BY triggered_at DESC
+            LIMIT :limit
+        """)
+        try:
+            async with self._engine.connect() as conn:
+                total_res = await conn.execute(count_sql, filter_params)
+                total = int(total_res.scalar_one())
+                rows_res = await conn.execute(rows_sql, row_params)
+                rows = rows_res.mappings().all()
+        except ProgrammingError:
+            # Table may not exist yet before stream-worker runs its first schema ensure
+            return [], 0
+
+        items: list[FocusAlertEvent] = []
+        for r in rows:
+            raw_meta = r["metadata_json"]
+            meta: dict[str, Any]
+            if isinstance(raw_meta, dict):
+                meta = raw_meta
+            elif isinstance(raw_meta, str):
+                meta = json.loads(raw_meta)
+            else:
+                meta = {}
+            items.append(
+                FocusAlertEvent(
+                    alert_id=UUID(str(r["alert_id"])),
+                    rule_id=AlertRuleId(str(r["rule_id"])),
+                    severity=AlertSeverity(str(r["severity"])),
+                    device_id=str(r["device_id"]),
+                    device_name=str(r["device_name"]),
+                    source=str(r["source"]),
+                    title=str(r["title"]),
+                    message=str(r["message"]),
+                    window_sec=int(r["window_sec"]),
+                    observed_value=float(r["observed_value"]),
+                    threshold_value=float(r["threshold_value"]),
+                    triggered_at=r["triggered_at"],
+                    metadata=meta,
+                )
+            )
         return items, total

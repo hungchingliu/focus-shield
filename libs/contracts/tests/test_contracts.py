@@ -9,15 +9,22 @@ from pydantic import ValidationError
 
 from focus_shield.contracts import (
     ActivityCategory,
+    AlertListResponse,
+    AlertRuleId,
+    AlertSeverity,
     AppBreakdownItem,
     CategoryBreakdownItem,
     DailyTrendPoint,
     DailyTrendsResponse,
     ErrorDetail,
     ErrorEnvelope,
+    FocusAlertEvent,
     RawActivityEvent,
     RawEventDrilldownItem,
     RawPingEvent,
+    StreamIngestRequest,
+    StreamIngestResponse,
+    build_deterministic_alert_id,
     build_raw_s3_key,
     normalize_ping_to_interval,
     parse_raw_record_json,
@@ -272,5 +279,48 @@ def test_raw_ping_normalizes_to_interval_and_splits_midnight() -> None:
 def test_parse_raw_record_json_rejects_malformed_json() -> None:
     with pytest.raises(ValidationError):
         parse_raw_record_json("{not-valid-json")
+
+
+def test_streaming_contracts_and_deterministic_alert_id() -> None:
+    aid_1 = build_deterministic_alert_id(
+        device_id="iphone-15-pro",
+        rule_id=AlertRuleId.DOOMSCROLLING_STREAK,
+        window_bucket="2026-12-18T12:00",
+    )
+    aid_2 = build_deterministic_alert_id(
+        device_id="iphone-15-pro",
+        rule_id=AlertRuleId.DOOMSCROLLING_STREAK,
+        window_bucket="2026-12-18T12:00",
+    )
+    assert aid_1 == aid_2
+
+    alert = FocusAlertEvent(
+        alert_id=aid_1,
+        rule_id=AlertRuleId.DOOMSCROLLING_STREAK,
+        severity=AlertSeverity.WARNING,
+        device_id="iphone-15-pro",
+        device_name="iPhone 15 Pro",
+        source="ios-screentime-mock",
+        title="Doomscrolling streak detected",
+        message="22.0m of Social/Entertainment in rolling 30m window",
+        window_sec=1800,
+        observed_value=1320.0,
+        threshold_value=1200.0,
+        triggered_at=datetime(2026, 12, 18, 20, 0, 0, tzinfo=timezone(timedelta(hours=8))),
+        metadata={"app_name": "Instagram"},
+    )
+    assert alert.triggered_at.tzinfo == UTC
+    assert alert.triggered_at.hour == 12
+
+    alert_list = AlertListResponse(items=[alert], total=1)
+    assert alert_list.total == 1
+
+    req = StreamIngestRequest(events=[{"event_id": "abc"}])
+    assert len(req.events) == 1
+    with pytest.raises(ValidationError):
+        StreamIngestRequest(events=[])
+
+    resp = StreamIngestResponse(accepted=1, topic="focus_shield.events", partitions=[0])
+    assert resp.accepted == 1
 
 

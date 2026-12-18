@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "Deterministic Screen Time mock log generator for FocusShield"
 requires-python = ">=3.11"
 dependencies = [
+    "aiokafka>=0.12.0",
     "boto3>=1.35.0",
     "focus-shield-contracts",
     "pydantic-settings>=2.6.0",
@@ -16,6 +17,7 @@ dependencies = [
 
 [project.scripts]
 focus-shield-generate = "focus_shield_generator.cli:main"
+focus-shield-stream-sim = "focus_shield_generator.stream_sim:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/focus_shield_generator"]

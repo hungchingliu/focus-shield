@@ -228,6 +228,17 @@ kubectl -n focus-shield exec deployment/focus-shield-airflow -- \
 - **Optional Continuous Ingestion (`generatorCronJob`)**: Disabled by default (`generatorCronJob.enabled=false`) to keep ephemeral demos quiet. To enable periodic 6-hour realistic batches on long-lived clusters, pass `--set generatorCronJob.enabled=true` on `helm upgrade`.
 - **Single-Node Capacity Guardrails (`m7i-flex.large`, 8 GiB RAM, `5Gi` ClickHouse PVC)**: A 30-day realistic backfill (~3,750 events) uses `< 15 MB` in ClickHouse and `< 2 MB` in PostgreSQL. The `5Gi` PVC comfortably holds ~15M–20M raw events (years of single-user data); for multi-tenant scale (>30M rows), expand `persistence.clickhouseSize` and replace `FINAL` scans with incremental `AggregatingMergeTree` materialized views.
 
+#### Live Hot Path Streaming Demo (M7 — Redpanda + SSE Alerts)
+- Keep Terminal 1 (`AWS_PROFILE=focus-shield make aws-tunnel`) open on `http://localhost:8080/` (App Plane — strictly read-only; `POST http://localhost:8080/v1/ingest/events` returns `403`).
+- Keep Terminal 2 (`AWS_PROFILE=focus-shield make aws-tunnel-ops`) open so the private API is reachable on `http://localhost:8000` (NodePort `:30088`).
+- In Terminal 3, fire live distraction, ping-burst, and late-night scenarios:
+  ```bash
+  make stream-demo
+  # Or target a single scenario:
+  SCENARIO=doomscrolling make stream-demo
+  ```
+- Within `< 1s`, watch alerts appear live in the **Live Streaming Alerts (Hot Path)** panel in React UI (`http://localhost:8080/`) via SSE and verify Redpanda consumer lag, alerts fired, and S3 archiver flushes in Grafana (`http://localhost:3001/`). Within ~30s, Consumer Group B (`focus-shield-s3-archiver`) flushes the streamed events into S3 → SQS → ETL → ClickHouse automatically.
+
 ### Step 5: Open the Live Demo URLs
 Using `EC2_PUBLIC_IP` from `terraform output`:
 - **React Screen Time Dashboard**: `http://<EC2_PUBLIC_IP>/`

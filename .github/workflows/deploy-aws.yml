@@ -328,8 +328,8 @@ jobs:
           git fetch --all --prune
           git checkout -f "${COMMIT_SHA}"
 
-          # Deploy/upgrade all 8 workloads with --atomic rollback safety
-          helm upgrade --install focus-shield infra/helm/focus-shield \
+          # Deploy/upgrade all workloads with failure diagnostics before rollback/cleanup
+          if ! helm upgrade --install focus-shield infra/helm/focus-shield \
             -n focus-shield --create-namespace \
             -f infra/helm/focus-shield/values-aws-demo.yaml \
             --set global.imageRegistry="ghcr.io/${OWNER_LOWER}" \
@@ -339,7 +339,21 @@ jobs:
             --set aws.sqsQueueName="${SQS_QUEUE_NAME}" \
             --set aws.sqsDlqName="${SQS_DLQ_NAME}" \
             --set generatorJob.enabled=false \
-            --atomic --timeout 8m
+            --wait --timeout 8m; then
+            echo "=== HELM DEPLOY FAILED: PODS & EVENTS ==="
+            kubectl -n focus-shield get pods,pvc -o wide || true
+            kubectl -n focus-shield get events --sort-by=.lastTimestamp | tail -n 30 || true
+            for POD in \$(kubectl -n focus-shield get pods -o jsonpath='{.items[*].metadata.name}' 2>/dev/null); do
+              READY=\$(kubectl -n focus-shield get pod "\${POD}" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
+              if [ "\${READY}" != "True" ]; then
+                echo "=== DESCRIBE \${POD} ==="
+                kubectl -n focus-shield describe pod "\${POD}" | tail -n 35 || true
+                echo "=== LOGS \${POD} ==="
+                kubectl -n focus-shield logs "\${POD}" --all-containers --tail=40 || true
+              fi
+            done
+            exit 1
+          fi
 
           if [ "${SEED_MOCK_DATA}" = "true" ]; then
             helm upgrade --install focus-shield infra/helm/focus-shield \

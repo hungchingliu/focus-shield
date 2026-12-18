@@ -99,7 +99,7 @@ api:
 
 redpanda:
   image: docker.redpanda.com/redpandadata/redpanda:v24.2.12
-  memoryCap: 512M
+  memoryCap: 384M
   resources:
     requests:
       cpu: 150m

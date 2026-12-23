@@ -1,5 +1,6 @@
-.PHONY: help sync lint format test ui-install ui-lint ui-build ui-dev ext-install ext-lint ext-test ext-build collector-init collector-run collector-status up down logs seed-backfill stream-demo verify-m1 verify-m2 verify-m3 tf-init tf-validate tf-plan aws-up aws-down aws-tunnel aws-tunnel-ops aws-tunnel-airflow aws-tunnel-grafana aws-tunnel-api helm-lint verify-m4 verify-m6 verify-m7 verify-m8
+.PHONY: help sync lint format test ui-install ui-lint ui-build ui-dev ext-install ext-lint ext-test ext-build collector-init collector-run collector-status up stop start down logs seed-backfill stream-demo verify-m1 verify-m2 verify-m3 tf-init tf-validate tf-plan aws-up aws-down aws-tunnel aws-tunnel-ops aws-tunnel-airflow aws-tunnel-grafana aws-tunnel-api helm-lint verify-m4 verify-m6 verify-m7 verify-m8
 
+DOCKER       ?= $(shell command -v docker 2>/dev/null || echo /Applications/Docker.app/Contents/Resources/bin/docker)
 COMPOSE_FILE := infra/local/docker-compose.yml
 TF_DIR       := infra/terraform
 HELM_CHART   := infra/helm/focus-shield
@@ -54,13 +55,19 @@ collector-status: ## Show macOS edge collector config and SQLite WAL spool queue
 	uv run focus-shield-collector status
 
 up: ## Start local Docker Compose stack (M1+)
-	docker compose -f $(COMPOSE_FILE) up -d --build
+	$(DOCKER) compose -f $(COMPOSE_FILE) up -d --build
 
-down: ## Stop local Docker Compose stack and remove volumes
-	docker compose -f $(COMPOSE_FILE) down -v
+stop: ## Pause local Docker Compose stack while preserving personal database volumes
+	$(DOCKER) compose -f $(COMPOSE_FILE) stop
+
+start: ## Resume paused local Docker Compose stack without wiping volumes
+	$(DOCKER) compose -f $(COMPOSE_FILE) start
+
+down: ## Stop local Docker Compose stack and DELETE all local volumes
+	$(DOCKER) compose -f $(COMPOSE_FILE) down -v
 
 logs: ## Tail local Docker Compose logs
-	docker compose -f $(COMPOSE_FILE) logs -f
+	$(DOCKER) compose -f $(COMPOSE_FILE) logs -f
 
 seed-backfill: ## Backfill N days (default SEED_DAYS=30) into local stack and trigger Airflow auto_discover rollup
 	@DAYS="$${SEED_DAYS:-30}"; \
@@ -68,9 +75,9 @@ seed-backfill: ## Backfill N days (default SEED_DAYS=30) into local stack and tr
 	AWS_ENDPOINT_URL=http://localhost:4566 AWS_REGION=us-east-1 AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test \
 	  uv run focus-shield-generate --source all --days "$$DAYS" --count 25 --profile realistic; \
 	echo "Waiting for local ETL worker to drain SQS queue..."; \
-	docker compose -f $(COMPOSE_FILE) exec -T etl-worker python -c 'import os, time, boto3; kw = {"region_name": os.environ["AWS_REGION"]}; kw.update({"endpoint_url": os.environ["AWS_ENDPOINT_URL"], "aws_access_key_id": os.environ["AWS_ACCESS_KEY_ID"], "aws_secret_access_key": os.environ["AWS_SECRET_ACCESS_KEY"]} if os.environ.get("AWS_ENDPOINT_URL") else {}); sqs = boto3.client("sqs", **kw); q = sqs.get_queue_url(QueueName=os.environ["SQS_QUEUE_NAME"])["QueueUrl"]; streak = 0; [((streak := streak + 1) if (int(a["ApproximateNumberOfMessages"]) == 0 and int(a["ApproximateNumberOfMessagesNotVisible"]) == 0) else (streak := 0), time.sleep(2) if streak < 2 else None) for _ in range(60) if streak < 2 for a in [sqs.get_queue_attributes(QueueUrl=q, AttributeNames=["ApproximateNumberOfMessages", "ApproximateNumberOfMessagesNotVisible"])["Attributes"]]]'; \
+	$(DOCKER) compose -f $(COMPOSE_FILE) exec -T etl-worker python -c 'import os, time, boto3; kw = {"region_name": os.environ["AWS_REGION"]}; kw.update({"endpoint_url": os.environ["AWS_ENDPOINT_URL"], "aws_access_key_id": os.environ["AWS_ACCESS_KEY_ID"], "aws_secret_access_key": os.environ["AWS_SECRET_ACCESS_KEY"]} if os.environ.get("AWS_ENDPOINT_URL") else {}); sqs = boto3.client("sqs", **kw); q = sqs.get_queue_url(QueueName=os.environ["SQS_QUEUE_NAME"])["QueueUrl"]; streak = 0; [((streak := streak + 1) if (int(a["ApproximateNumberOfMessages"]) == 0 and int(a["ApproximateNumberOfMessagesNotVisible"]) == 0) else (streak := 0), time.sleep(2) if streak < 2 else None) for _ in range(60) if streak < 2 for a in [sqs.get_queue_attributes(QueueUrl=q, AttributeNames=["ApproximateNumberOfMessages", "ApproximateNumberOfMessagesNotVisible"])["Attributes"]]]'; \
 	echo "Triggering Airflow daily_screentime_rollup with auto_discover=true..."; \
-	docker compose -f $(COMPOSE_FILE) exec -T airflow \
+	$(DOCKER) compose -f $(COMPOSE_FILE) exec -T airflow \
 	  airflow dags trigger daily_screentime_rollup --conf '{"auto_discover": true, "lookback_hours": 24}'
 
 stream-demo: ## Trigger live Hot Path alert bursts via private API (http://localhost:8000, works locally or over aws-tunnel-ops)

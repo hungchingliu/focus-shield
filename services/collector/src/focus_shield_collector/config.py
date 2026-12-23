@@ -31,6 +31,12 @@ class TransportMode(StrEnum):
 DEFAULT_CONFIG_DIR = Path.home() / ".focus-shield"
 DEFAULT_CONFIG_PATH = DEFAULT_CONFIG_DIR / "config.toml"
 DEFAULT_SPOOL_PATH = DEFAULT_CONFIG_DIR / "spool.db"
+DEFAULT_IOS_KNOWLEDGE_DB_PATH = (
+    Path.home() / "Library" / "Application Support" / "Knowledge" / "knowledgeC.db"
+)
+DEFAULT_IOS_BIOME_REMOTE_DIR = (
+    Path.home() / "Library" / "Biome" / "streams" / "restricted" / "App.InFocus" / "remote"
+)
 
 DEFAULT_DENYLIST_APPS: tuple[str, ...] = (
     "1Password",
@@ -120,6 +126,15 @@ class CollectorConfig(BaseModel):
     aws_profile: str = Field(default="")
     s3_fallback_age_sec: int = Field(default=300, ge=0, le=86400)
 
+    # Opt-in synced iOS Screen Time via macOS CoreDuet knowledgeC.db & Biome (M9)
+    enable_ios_screentime: bool = Field(default=False)
+    ios_knowledge_db_path: str = Field(default=str(DEFAULT_IOS_KNOWLEDGE_DB_PATH))
+    ios_biome_remote_dir: str = Field(default=str(DEFAULT_IOS_BIOME_REMOTE_DIR))
+    ios_sync_interval_sec: float = Field(default=300.0, ge=30.0, le=3600.0)
+    ios_include_web_usage: bool = Field(default=True)
+    ios_device_name_overrides: dict[str, str] = Field(default_factory=dict)
+    ios_bundle_overrides: dict[str, dict[str, str]] = Field(default_factory=dict)
+
 
 def _toml_quote(value: str) -> str:
     escaped = value.replace("\\", "\\\\").replace('"', '\\"')
@@ -175,7 +190,18 @@ def render_config_toml(cfg: CollectorConfig) -> str:
         f"aws_profile = {_toml_quote(cfg.aws_profile)}",
         f"s3_fallback_age_sec = {cfg.s3_fallback_age_sec}",
         "",
+        f"enable_ios_screentime = {str(cfg.enable_ios_screentime).lower()}",
+        f"ios_knowledge_db_path = {_toml_quote(cfg.ios_knowledge_db_path)}",
+        f"ios_biome_remote_dir = {_toml_quote(cfg.ios_biome_remote_dir)}",
+        f"ios_sync_interval_sec = {cfg.ios_sync_interval_sec}",
+        f"ios_include_web_usage = {str(cfg.ios_include_web_usage).lower()}",
+        "",
     ]
+    if cfg.ios_device_name_overrides:
+        lines.append("[ios_device_name_overrides]")
+        for key, val in sorted(cfg.ios_device_name_overrides.items()):
+            lines.append(f"{_toml_quote(key)} = {_toml_quote(val)}")
+        lines.append("")
     if cfg.app_category_overrides:
         lines.append("[app_category_overrides]")
         for key, val in sorted(cfg.app_category_overrides.items()):
@@ -218,6 +244,12 @@ def load_config(path: Path | None = None) -> CollectorConfig:
         "FOCUS_SHIELD_LOCAL_PORT": ("local_port", int),
         "FOCUS_SHIELD_LOCAL_TOKEN": ("local_token", str),
         "FOCUS_SHIELD_SPOOL_PATH": ("spool_path", str),
+        "FOCUS_SHIELD_ENABLE_IOS_SCREENTIME": (
+            "enable_ios_screentime",
+            lambda v: v.strip().lower() in {"1", "true", "yes"},
+        ),
+        "FOCUS_SHIELD_IOS_KNOWLEDGE_DB_PATH": ("ios_knowledge_db_path", str),
+        "FOCUS_SHIELD_IOS_BIOME_REMOTE_DIR": ("ios_biome_remote_dir", str),
     }
     for env_key, (field_name, caster) in env_map.items():
         raw = os.environ.get(env_key)

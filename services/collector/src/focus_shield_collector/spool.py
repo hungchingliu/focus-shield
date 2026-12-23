@@ -69,6 +69,15 @@ class SQLiteSpool:
                 ON spool_events (status, next_retry_at, id)
                 """
             )
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS collector_state (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL,
+                    updated_at_epoch REAL NOT NULL
+                )
+                """
+            )
 
     def close(self) -> None:
         with self._lock:
@@ -222,6 +231,30 @@ class SQLiteSpool:
             acked_count=acked_count,
             oldest_pending_age_sec=round(oldest_age, 2),
         )
+
+    def get_state(self, key: str) -> str | None:
+        """Read a persisted collector watermark or state value."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT value FROM collector_state WHERE key = ?",
+                (key,),
+            ).fetchone()
+        return str(row[0]) if row is not None else None
+
+    def set_state(self, key: str, value: str) -> None:
+        """Upsert a persisted collector watermark or state value."""
+        now_epoch = time.time()
+        with self._lock, self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO collector_state (key, value, updated_at_epoch)
+                VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    value = excluded.value,
+                    updated_at_epoch = excluded.updated_at_epoch
+                """,
+                (key, value, now_epoch),
+            )
 
     @staticmethod
     def utc_now_iso() -> str:

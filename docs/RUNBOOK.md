@@ -283,7 +283,29 @@ make ext-install && make ext-build
 3. Click the **FocusShield** extension icon, paste `local_token` from `make collector-init`, and click **Save**.
 4. The extension tracks domain-only active tab intervals (no paths/queries, ignores Incognito, 60s heartbeat chunking) and posts exclusively to `http://127.0.0.1:47123/v1/browser-events`. While active, the macOS collector automatically suppresses generic `"Google Chrome"` window intervals (`dedupe_browser_apps = true`) to prevent double-counting.
 
-### 6.3 Opt-In Split 3-Plane Ingest + Outbound Zero-Trust Tunnel on AWS `k3s`
+### 6.3 Synced iPhone Screen Time (`ios-screentime` via macOS Biome SEGB v2 & `knowledgeC.db`, M9)
+Capture real iPhone app usage without building a native iOS app (supports both macOS 15+ **Apple Biome `App.InFocus/remote` SEGB v2** and legacy macOS 12–14 `knowledgeC.db`):
+1. On both **iPhone** and **Mac** (same Apple ID), enable **Settings → Screen Time → Share Across Devices**.
+2. On **Mac**, for least-privilege background syncing (without granting Full Disk Access to Terminal or your general Python interpreter), build and load the dedicated signed macOS `.app` launcher:
+   ```bash
+   uv run focus-shield-collector install-launchd --app-bundle
+   ```
+   Then grant **System Settings → Privacy & Security → Full Disk Access** strictly to **`~/Applications/FocusShieldCollector.app`** and reload the agent (`launchctl kickstart -k gui/$(id -u)/com.focusshield.collector`). *(Or grant FDA temporarily to your Terminal for manual `make ios-check` / `make ios-sync` runs.)*
+3. Run the pre-flight diagnostic to verify readability and discovered iOS devices:
+   ```bash
+   make ios-check
+   ```
+4. Enable continuous background sync in `~/.focus-shield/config.toml` (polls every 5 minutes with incremental `Z_PK` watermark and excludes local Mac rows to prevent double-counting):
+   ```toml
+   enable_ios_screentime = true
+   ios_include_web_usage = true
+   ```
+   Or trigger a one-shot historical backfill immediately:
+   ```bash
+   DAYS=7 make ios-sync
+   ```
+
+### 6.4 Opt-In Split 3-Plane Ingest + Outbound Zero-Trust Tunnel on AWS `k3s`
 To receive live HTTPS events on AWS while keeping `focus-shield-k3s-sg` at **0 inbound rules** and without keeping an SSM terminal open:
 ```bash
 helm upgrade --install focus-shield infra/helm/focus-shield \

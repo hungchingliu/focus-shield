@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import signal
 import sys
 from pathlib import Path
 from typing import Any
 
+from focus_shield_collector.categorizer import ActivityCategorizer
 from focus_shield_collector.config import (
     DEFAULT_CONFIG_PATH,
     CollectorConfig,
@@ -14,7 +16,16 @@ from focus_shield_collector.config import (
     load_config,
     write_config,
 )
-from focus_shield_collector.launchd import install_launchd_agent, uninstall_launchd_agent
+from focus_shield_collector.ios_biome import inspect_biome_remote_dir
+from focus_shield_collector.ios_knowledge import (
+    inspect_knowledge_db,
+    lookup_single_syncpeer_ios_model,
+)
+from focus_shield_collector.launchd import (
+    DEFAULT_APP_BUNDLE_PATH,
+    install_launchd_agent,
+    uninstall_launchd_agent,
+)
 from focus_shield_collector.logging import configure_logging
 from focus_shield_collector.runner import CollectorRunner
 from focus_shield_collector.spool import SQLiteSpool
@@ -64,11 +75,52 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Install and start ~/Library/LaunchAgents/com.focusshield.collector.plist",
     )
     p_install.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH)
+    p_install.add_argument(
+        "--app-bundle",
+        action="store_true",
+        help=(
+            "Build & ad-hoc sign ~/Applications/FocusShieldCollector.app so macOS Full Disk "
+            "Access can be scoped strictly to FocusShield (not general Python or Terminal)"
+        ),
+    )
+    p_install.add_argument("--app-path", type=Path, default=DEFAULT_APP_BUNDLE_PATH)
     p_install.add_argument("--no-load", action="store_true")
 
     sub.add_parser(
         "uninstall-launchd",
         help="Unload and remove ~/Library/LaunchAgents/com.focusshield.collector.plist",
+    )
+
+    p_ios_check = sub.add_parser(
+        "ios-check",
+        help="Inspect macOS knowledgeC.db & Biome App.InFocus for synced iPhone Screen Time",
+    )
+    p_ios_check.add_argument("--config", type=Path, default=None)
+    p_ios_check.add_argument("--db-path", type=Path, default=None)
+    p_ios_check.add_argument("--biome-dir", type=Path, default=None)
+
+    p_ios_sync = sub.add_parser(
+        "ios-sync",
+        help="Sync iPhone Screen Time intervals from macOS knowledgeC.db & Biome into the spool",
+    )
+    p_ios_sync.add_argument("--config", type=Path, default=None)
+    p_ios_sync.add_argument("--db-path", type=Path, default=None)
+    p_ios_sync.add_argument("--biome-dir", type=Path, default=None)
+    p_ios_sync.add_argument(
+        "--days",
+        type=int,
+        default=None,
+        help="Optional lookback window in days for historical backfill (e.g. --days 7)",
+    )
+    p_ios_sync.add_argument(
+        "--reset-watermark",
+        action="store_true",
+        help="Ignore saved incremental watermark and re-scan knowledgeC.db (idempotent)",
+    )
+    p_ios_sync.add_argument(
+        "--flush",
+        action="store_true",
+        help="Immediately flush spooled events upstream after syncing",
     )
     return parser
 
@@ -164,9 +216,21 @@ def main(argv: list[str] | None = None) -> int:
         cfg_path: Path = args.config
         if not cfg_path.exists():
             write_config(CollectorConfig(), cfg_path)
-        plist = install_launchd_agent(config_path=cfg_path, load_now=not args.no_load)
-        logger.info("launchd_agent_installed", plist_path=str(plist))
-        _write_json_stdout({"status": "installed", "plist_path": str(plist)})
+        plist = install_launchd_agent(
+            config_path=cfg_path,
+            load_now=not args.no_load,
+            use_app_bundle=bool(args.app_bundle),
+            app_path=args.app_path,
+        )
+        logger.info(
+            "launchd_agent_installed",
+            plist_path=str(plist),
+            app_bundle=str(args.app_path) if args.app_bundle else "",
+        )
+        out: dict[str, Any] = {"status": "installed", "plist_path": str(plist)}
+        if args.app_bundle:
+            out["app_bundle_path"] = str(args.app_path)
+        _write_json_stdout(out)
         return 0
 
     if args.command == "uninstall-launchd":
@@ -174,6 +238,59 @@ def main(argv: list[str] | None = None) -> int:
         logger.info("launchd_agent_uninstalled", removed=removed)
         _write_json_stdout({"status": "removed" if removed else "not_found"})
         return 0
+
+    if args.command == "ios-check":
+        cfg = load_config(args.config)
+        resolved_db = args.db_path or Path(cfg.ios_knowledge_db_path).expanduser()
+        resolved_biome = args.biome_dir or Path(cfg.ios_biome_remote_dir).expanduser()
+        cat = ActivityCategorizer(
+            app_overrides=cfg.app_category_overrides,
+            domain_overrides=cfg.domain_category_overrides,
+        )
+        diag = inspect_knowledge_db(
+            db_path=resolved_db,
+            categorizer=cat,
+            device_name_overrides=cfg.ios_device_name_overrides,
+            bundle_overrides=cfg.ios_bundle_overrides,
+        )
+        fallback_model = lookup_single_syncpeer_ios_model(resolved_db)
+        biome_diag = inspect_biome_remote_dir(
+            biome_dir=resolved_biome,
+            categorizer=cat,
+            device_name_overrides=cfg.ios_device_name_overrides,
+            bundle_overrides=cfg.ios_bundle_overrides,
+            fallback_ios_model=fallback_model,
+        )
+        payload = dataclasses.asdict(diag)
+        payload["biome"] = dataclasses.asdict(biome_diag)
+        _write_json_stdout(payload)
+        return 0 if (diag.readable or biome_diag.readable) else 1
+
+    if args.command == "ios-sync":
+        cfg = load_config(args.config)
+        runner = CollectorRunner(config=cfg, logger=logger, enable_loopback=False)
+        try:
+            sync_summary = runner.sync_ios_once(
+                db_path=args.db_path,
+                biome_dir=args.biome_dir,
+                since_days=args.days,
+                reset_watermark=bool(args.reset_watermark),
+            )
+            delivered = 0
+            transport = ""
+            if args.flush and sync_summary.get("status") == "ok":
+                while True:
+                    res = runner.flush_spool_once(ignore_backoff=True)
+                    if res is None:
+                        break
+                    delivered += res.delivered_count
+                    transport = res.transport
+            sync_summary["flushed_count"] = delivered
+            sync_summary["flush_transport"] = transport
+        finally:
+            runner._spool.close()
+        _write_json_stdout(sync_summary)
+        return 0 if sync_summary.get("status") == "ok" else 1
 
     if args.command == "run":
         cfg = load_config(args.config)

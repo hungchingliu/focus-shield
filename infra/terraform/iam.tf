@@ -141,6 +141,7 @@ data "aws_iam_policy_document" "edge_collector_s3_write_only" {
     resources = [
       "${aws_s3_bucket.raw_logs.arn}/raw/macos-window/*",
       "${aws_s3_bucket.raw_logs.arn}/raw/browser-ext/*",
+      "${aws_s3_bucket.raw_logs.arn}/raw/ios-screentime/*",
     ]
   }
 }

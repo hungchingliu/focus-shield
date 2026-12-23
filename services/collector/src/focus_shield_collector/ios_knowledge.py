@@ -141,6 +141,23 @@ def _load_device_models(conn: sqlite3.Connection) -> dict[str, str]:
     return {str(r[0]): str(r[1] or "") for r in rows}
 
 
+def lookup_single_syncpeer_ios_model(db_path: Path = DEFAULT_KNOWLEDGE_DB_PATH) -> str:
+    """Return the iPhone/iPad ZSYNCPEER.ZMODEL when exactly one iOS peer is registered."""
+    if not db_path.exists():
+        return ""
+    try:
+        with open_readonly_knowledge_snapshot(db_path) as conn:
+            models = [
+                m.strip()
+                for m in _load_device_models(conn).values()
+                if m.strip().lower().startswith(("iphone", "ipad"))
+            ]
+            unique = sorted(set(models))
+            return unique[0] if len(unique) == 1 else ""
+    except (PermissionError, sqlite3.Error, OSError):
+        return ""
+
+
 def inspect_knowledge_db(
     *,
     db_path: Path = DEFAULT_KNOWLEDGE_DB_PATH,

@@ -16,7 +16,11 @@ from focus_shield_collector.config import (
     load_config,
     write_config,
 )
-from focus_shield_collector.ios_knowledge import inspect_knowledge_db
+from focus_shield_collector.ios_biome import inspect_biome_remote_dir
+from focus_shield_collector.ios_knowledge import (
+    inspect_knowledge_db,
+    lookup_single_syncpeer_ios_model,
+)
 from focus_shield_collector.launchd import install_launchd_agent, uninstall_launchd_agent
 from focus_shield_collector.logging import configure_logging
 from focus_shield_collector.runner import CollectorRunner
@@ -76,17 +80,19 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_ios_check = sub.add_parser(
         "ios-check",
-        help="Inspect macOS knowledgeC.db for Full Disk Access and synced iPhone Screen Time",
+        help="Inspect macOS knowledgeC.db & Biome App.InFocus for synced iPhone Screen Time",
     )
     p_ios_check.add_argument("--config", type=Path, default=None)
     p_ios_check.add_argument("--db-path", type=Path, default=None)
+    p_ios_check.add_argument("--biome-dir", type=Path, default=None)
 
     p_ios_sync = sub.add_parser(
         "ios-sync",
-        help="Sync iPhone Screen Time intervals from macOS knowledgeC.db into the spool",
+        help="Sync iPhone Screen Time intervals from macOS knowledgeC.db & Biome into the spool",
     )
     p_ios_sync.add_argument("--config", type=Path, default=None)
     p_ios_sync.add_argument("--db-path", type=Path, default=None)
+    p_ios_sync.add_argument("--biome-dir", type=Path, default=None)
     p_ios_sync.add_argument(
         "--days",
         type=int,
@@ -211,6 +217,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "ios-check":
         cfg = load_config(args.config)
         resolved_db = args.db_path or Path(cfg.ios_knowledge_db_path).expanduser()
+        resolved_biome = args.biome_dir or Path(cfg.ios_biome_remote_dir).expanduser()
         cat = ActivityCategorizer(
             app_overrides=cfg.app_category_overrides,
             domain_overrides=cfg.domain_category_overrides,
@@ -221,8 +228,18 @@ def main(argv: list[str] | None = None) -> int:
             device_name_overrides=cfg.ios_device_name_overrides,
             bundle_overrides=cfg.ios_bundle_overrides,
         )
-        _write_json_stdout(dataclasses.asdict(diag))
-        return 0 if diag.readable else 1
+        fallback_model = lookup_single_syncpeer_ios_model(resolved_db)
+        biome_diag = inspect_biome_remote_dir(
+            biome_dir=resolved_biome,
+            categorizer=cat,
+            device_name_overrides=cfg.ios_device_name_overrides,
+            bundle_overrides=cfg.ios_bundle_overrides,
+            fallback_ios_model=fallback_model,
+        )
+        payload = dataclasses.asdict(diag)
+        payload["biome"] = dataclasses.asdict(biome_diag)
+        _write_json_stdout(payload)
+        return 0 if (diag.readable or biome_diag.readable) else 1
 
     if args.command == "ios-sync":
         cfg = load_config(args.config)
@@ -230,6 +247,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             sync_summary = runner.sync_ios_once(
                 db_path=args.db_path,
+                biome_dir=args.biome_dir,
                 since_days=args.days,
                 reset_watermark=bool(args.reset_watermark),
             )

@@ -8,8 +8,9 @@
 
 ### 1. Static Quality & Unit Test Gates
 - `ruff check .` → **All checks passed!**
-- `mypy libs services` → **Success: no issues found in 73 source files** (strict mode)
-- `pytest` → **73 passed** (including new `services/collector/tests/test_ios_knowledge.py` covering CoreDuet schema inspection, Cocoa epoch conversion, local Mac exclusion, iOS bundle ID & model resolution, `/app/webUsage` domain stripping, UTC midnight splitting, incremental `Z_PK` watermark, UUIDv5 replay idempotency, and graceful missing-DB handling)
+- `mypy libs services` → **Success: no issues found in 75 source files** (strict mode)
+- `pytest` → **75 passed** (including `test_ios_knowledge.py` & `test_ios_biome.py` covering CoreDuet `knowledgeC.db`, pure-Python Apple Biome SEGB v2 binary framing + protobuf decoding, local Mac exclusion, iOS bundle ID & model resolution, `/app/webUsage` domain stripping, UTC midnight splitting, incremental watermarks, and UUIDv5 replay idempotency)
+- Verified live on macOS 15+ via `make ios-check` against real iCloud-synced **iPhone 15 Plus** (`iPhone15,5`) Biome `App.InFocus/remote` segments.
 - `npm --prefix services/web-ui run lint && build` → **PASS**
 - `npm --prefix services/browser-ext run lint && test && build` → **PASS** (4/4 tests)
 

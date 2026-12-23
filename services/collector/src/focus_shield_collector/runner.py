@@ -10,9 +10,14 @@ import structlog
 from focus_shield_collector.aggregator import SOURCE_MACOS_WINDOW, SessionAggregator
 from focus_shield_collector.categorizer import ActivityCategorizer
 from focus_shield_collector.config import CollectorConfig
+from focus_shield_collector.ios_biome import (
+    IOS_BIOME_WATERMARK_STATE_KEY,
+    read_ios_biome_events,
+)
 from focus_shield_collector.ios_knowledge import (
     IOS_WATERMARK_STATE_KEY,
     SOURCE_IOS_SCREENTIME,
+    lookup_single_syncpeer_ios_model,
     read_ios_screentime_events,
 )
 from focus_shield_collector.local_http import LocalLoopbackServer
@@ -121,19 +126,33 @@ class CollectorRunner:
         self,
         *,
         db_path: Path | None = None,
+        biome_dir: Path | None = None,
         since_days: int | None = None,
         reset_watermark: bool = False,
     ) -> dict[str, Any]:
-        """Read new synced iOS Screen Time rows from knowledgeC.db and enqueue them."""
-        resolved_path = db_path or Path(self._cfg.ios_knowledge_db_path).expanduser()
-        raw_wm = None if (reset_watermark or since_days is not None) else self._spool.get_state(
-            IOS_WATERMARK_STATE_KEY
+        """Read new synced iOS Screen Time rows from knowledgeC.db and/or Biome SEGB v2."""
+        resolved_db = db_path or Path(self._cfg.ios_knowledge_db_path).expanduser()
+        resolved_biome = biome_dir or Path(self._cfg.ios_biome_remote_dir).expanduser()
+
+        total_enqueued = 0
+        total_scanned = 0
+        total_dropped = 0
+        devices_seen: set[str] = set()
+        sources_ok = 0
+        errors: list[str] = []
+        new_pk_wm = 0
+        new_biome_wm = 0.0
+
+        # 1. CoreDuet knowledgeC.db (macOS 12-14 & hybrid setups)
+        raw_wm = (
+            None
+            if (reset_watermark or since_days is not None)
+            else self._spool.get_state(IOS_WATERMARK_STATE_KEY)
         )
         since_pk = int(raw_wm) if raw_wm and raw_wm.isdigit() else 0
-
         try:
-            result = read_ios_screentime_events(
-                db_path=resolved_path,
+            k_res = read_ios_screentime_events(
+                db_path=resolved_db,
                 privacy=self._privacy,
                 categorizer=self._categorizer,
                 since_pk=since_pk,
@@ -143,46 +162,100 @@ class CollectorRunner:
                 device_name_overrides=self._cfg.ios_device_name_overrides,
                 bundle_overrides=self._cfg.ios_bundle_overrides,
             )
+            sources_ok += 1
+            total_enqueued += self._spool.enqueue(k_res.events)
+            total_scanned += k_res.rows_scanned
+            total_dropped += k_res.rows_dropped
+            devices_seen.update(k_res.devices_seen)
+
+            prev_wm_str = self._spool.get_state(IOS_WATERMARK_STATE_KEY)
+            prev_wm = int(prev_wm_str) if prev_wm_str and prev_wm_str.isdigit() else 0
+            new_pk_wm = k_res.max_pk if reset_watermark else max(prev_wm, k_res.max_pk)
+            if new_pk_wm > 0:
+                self._spool.set_state(IOS_WATERMARK_STATE_KEY, str(new_pk_wm))
         except (FileNotFoundError, PermissionError, OSError) as exc:
+            errors.append(f"knowledgeC: {exc}")
+
+        # 2. Apple Biome App.InFocus/remote SEGB v2 (macOS 15+ Sequoia/Tahoe)
+        if biome_dir is not None or db_path is None:
+            raw_biome_wm = (
+                None
+                if (reset_watermark or since_days is not None)
+                else self._spool.get_state(IOS_BIOME_WATERMARK_STATE_KEY)
+            )
+            try:
+                since_cocoa = float(raw_biome_wm) if raw_biome_wm else 0.0
+            except ValueError:
+                since_cocoa = 0.0
+            try:
+                fallback_model = lookup_single_syncpeer_ios_model(resolved_db)
+                b_res = read_ios_biome_events(
+                    biome_dir=resolved_biome,
+                    privacy=self._privacy,
+                    categorizer=self._categorizer,
+                    since_cocoa_ts=since_cocoa,
+                    since_days=since_days,
+                    min_session_sec=self._cfg.min_session_sec,
+                    device_name_overrides=self._cfg.ios_device_name_overrides,
+                    bundle_overrides=self._cfg.ios_bundle_overrides,
+                    fallback_ios_model=fallback_model,
+                )
+                sources_ok += 1
+                total_enqueued += self._spool.enqueue(b_res.events)
+                total_scanned += b_res.records_decoded
+                total_dropped += b_res.rows_dropped
+                devices_seen.update(b_res.devices_seen)
+
+                prev_b_str = self._spool.get_state(IOS_BIOME_WATERMARK_STATE_KEY)
+                try:
+                    prev_b = float(prev_b_str) if prev_b_str else 0.0
+                except ValueError:
+                    prev_b = 0.0
+                new_biome_wm = (
+                    b_res.max_cocoa_ts
+                    if reset_watermark
+                    else max(prev_b, b_res.max_cocoa_ts)
+                )
+                if new_biome_wm > 0.0:
+                    self._spool.set_state(IOS_BIOME_WATERMARK_STATE_KEY, f"{new_biome_wm:.6f}")
+            except (FileNotFoundError, PermissionError, OSError) as exc:
+                errors.append(f"biome: {exc}")
+
+        if sources_ok == 0:
+            err_msg = "; ".join(errors) or "No readable iOS Screen Time stores found"
             self._logger.warning(
                 "ios_screentime_sync_skipped",
                 source=SOURCE_IOS_SCREENTIME,
-                db_path=str(resolved_path),
-                error=str(exc),
+                error=err_msg,
             )
             return {
                 "status": "skipped",
-                "error": str(exc),
+                "error": err_msg,
                 "enqueued": 0,
                 "rows_scanned": 0,
                 "rows_dropped": 0,
                 "devices_seen": [],
             }
 
-        enqueued = self._spool.enqueue(result.events)
-        prev_wm_str = self._spool.get_state(IOS_WATERMARK_STATE_KEY)
-        prev_wm = int(prev_wm_str) if prev_wm_str and prev_wm_str.isdigit() else 0
-        new_wm = result.max_pk if reset_watermark else max(prev_wm, result.max_pk)
-        if new_wm > 0:
-            self._spool.set_state(IOS_WATERMARK_STATE_KEY, str(new_wm))
-
-        if enqueued > 0 or result.rows_scanned > 0:
+        if total_enqueued > 0 or total_scanned > 0:
             self._logger.info(
                 "ios_screentime_synced",
                 source=SOURCE_IOS_SCREENTIME,
-                enqueued=enqueued,
-                rows_scanned=result.rows_scanned,
-                rows_dropped=result.rows_dropped,
-                watermark_z_pk=new_wm,
-                devices_seen=result.devices_seen,
+                enqueued=total_enqueued,
+                rows_scanned=total_scanned,
+                rows_dropped=total_dropped,
+                watermark_z_pk=new_pk_wm,
+                watermark_biome_cocoa_ts=round(new_biome_wm, 3),
+                devices_seen=sorted(devices_seen),
             )
         return {
             "status": "ok",
-            "enqueued": enqueued,
-            "rows_scanned": result.rows_scanned,
-            "rows_dropped": result.rows_dropped,
-            "watermark_z_pk": new_wm,
-            "devices_seen": result.devices_seen,
+            "enqueued": total_enqueued,
+            "rows_scanned": total_scanned,
+            "rows_dropped": total_dropped,
+            "watermark_z_pk": new_pk_wm,
+            "watermark_biome_cocoa_ts": round(new_biome_wm, 3),
+            "devices_seen": sorted(devices_seen),
         }
 
     def flush_spool_once(

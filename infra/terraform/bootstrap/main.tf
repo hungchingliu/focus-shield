@@ -101,6 +101,8 @@ data "aws_iam_policy_document" "github_deploy_assume" {
         "repo:${local.repo_owner}@*/${local.repo_name}@*:environment:${var.github_environment}",
         "repo:${local.repo_owner}/${local.repo_name}:ref:refs/heads/main",
         "repo:${local.repo_owner}@*/${local.repo_name}@*:ref:refs/heads/main",
+        "repo:${local.repo_owner}/${local.repo_name}:ref:refs/tags/v*",
+        "repo:${local.repo_owner}@*/${local.repo_name}@*:ref:refs/tags/v*",
       ]
     }
   }

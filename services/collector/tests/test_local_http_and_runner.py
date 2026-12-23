@@ -103,6 +103,15 @@ def test_loopback_server_enforces_host_auth_and_privacy(tmp_path: Path) -> None:
         status_code, health_body = server.dispatch_request(method="GET", path="/health")
         assert status_code == 200
         assert health_body["status"] == "ok"
+        assert health_body["auth_valid"] is False
+
+        auth_health_code, auth_health_body = server.dispatch_request(
+            method="GET",
+            path="/health",
+            authorization="Bearer tok-1234567890abcdef",
+        )
+        assert auth_health_code == 200
+        assert auth_health_body["auth_valid"] is True
 
         # Unauthorized request blocked with 401.
         unauth_code, _ = server.dispatch_request(

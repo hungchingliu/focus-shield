@@ -158,10 +158,13 @@ class LocalLoopbackServer:
             if path == "/health":
                 stats = self._spool.stats()
                 extra = self._status_provider() if self._status_provider else {}
+                expected = f"Bearer {self._local_token}"
+                auth_valid = bool(authorization) and hmac.compare_digest(authorization, expected)
                 return (
                     int(HTTPStatus.OK),
                     {
                         "status": "ok",
+                        "auth_valid": auth_valid,
                         "device_id": self._device_id,
                         "pending_events": stats.pending_count,
                         "acked_events": stats.acked_count,
@@ -246,7 +249,11 @@ class LocalLoopbackServer:
                 self.end_headers()
 
             def do_GET(self) -> None:  # noqa: N802
-                status_code, payload = outer.dispatch_request(method="GET", path=self.path)
+                status_code, payload = outer.dispatch_request(
+                    method="GET",
+                    path=self.path,
+                    authorization=self.headers.get("Authorization", ""),
+                )
                 self._send_json(status_code, payload)
 
             def do_POST(self) -> None:  # noqa: N802

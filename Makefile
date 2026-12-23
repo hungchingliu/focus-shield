@@ -133,13 +133,15 @@ aws-tunnel-ops: ## Open all Ops/Dev Plane SSM tunnels (Airflow :8081, Grafana :3
 	trap 'kill 0' INT TERM EXIT; \
 	aws ssm start-session --region "$$REGION" --target "$$INSTANCE_ID" \
 	  --document-name AWS-StartPortForwardingSession \
-	  --parameters '{"portNumber":["30080"],"localPortNumber":["8081"]}' & \
+	  --parameters '{"portNumber":["30080"],"localPortNumber":["8081"]}' </dev/null & \
+	sleep 1; \
 	aws ssm start-session --region "$$REGION" --target "$$INSTANCE_ID" \
 	  --document-name AWS-StartPortForwardingSession \
-	  --parameters '{"portNumber":["30030"],"localPortNumber":["3001"]}' & \
+	  --parameters '{"portNumber":["30030"],"localPortNumber":["3001"]}' </dev/null & \
+	sleep 1; \
 	aws ssm start-session --region "$$REGION" --target "$$INSTANCE_ID" \
 	  --document-name AWS-StartPortForwardingSession \
-	  --parameters '{"portNumber":["30088"],"localPortNumber":["8000"]}' & \
+	  --parameters '{"portNumber":["30088"],"localPortNumber":["8000"]}' </dev/null & \
 	wait
 
 aws-tunnel-airflow: ## Open Ops Plane SSM tunnel for Airflow UI only (http://localhost:8081 -> EC2:30080)

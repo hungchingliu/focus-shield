@@ -392,6 +392,11 @@ dependencies = [
     { name = "focus-shield-stream-worker" },
 ]
 
+[package.optional-dependencies]
+macos = [
+    { name = "focus-shield-collector", extra = ["macos"] },
+]
+
 [package.dev-dependencies]
 dev = [
     { name = "boto3-stubs", extra = ["s3", "sqs"] },
@@ -407,11 +412,13 @@ requires-dist = [
     { name = "focus-shield-airflow", editable = "services/airflow" },
     { name = "focus-shield-api", editable = "services/api" },
     { name = "focus-shield-collector", editable = "services/collector" },
+    { name = "focus-shield-collector", extras = ["macos"], marker = "extra == 'macos'", editable = "services/collector" },
     { name = "focus-shield-contracts", editable = "libs/contracts" },
     { name = "focus-shield-etl-worker", editable = "services/etl-worker" },
     { name = "focus-shield-generator", editable = "services/generator" },
     { name = "focus-shield-stream-worker", editable = "services/stream-worker" },
 ]
+provides-extras = ["macos"]
 
 [package.metadata.requires-dev]
 dev = [

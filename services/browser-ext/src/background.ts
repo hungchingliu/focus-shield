@@ -12,6 +12,65 @@ import {
 
 const HEARTBEAT_ALARM = "focus-shield-heartbeat";
 const IDLE_DETECTION_SEC = 120;
+const FETCH_TIMEOUT_MS = 4000;
+
+async function checkCollectorHealth(): Promise<void> {
+  const cfg = await loadConfig();
+  if (!cfg.localToken) {
+    await setConnectionStatus({
+      online: false,
+      lastError: "Paste local_token from `make collector-init`",
+      lastFlushAt: "",
+    });
+    return;
+  }
+
+  const endpoint = `http://127.0.0.1:${cfg.port}/health`;
+  try {
+    const resp = await fetch(endpoint, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${cfg.localToken}`,
+      },
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+
+    if (!resp.ok) {
+      await setConnectionStatus({
+        online: false,
+        lastError: `Collector HTTP ${resp.status}`,
+        lastFlushAt: "",
+      });
+      return;
+    }
+
+    const body = (await resp.json()) as { status?: string; auth_valid?: boolean };
+    if (body.auth_valid === false) {
+      await setConnectionStatus({
+        online: false,
+        lastError: "Invalid local_token (check ~/.focus-shield/config.toml)",
+        lastFlushAt: "",
+      });
+      return;
+    }
+
+    const prev = await getConnectionStatus();
+    await setConnectionStatus({
+      online: true,
+      lastError: "",
+      lastFlushAt: prev.lastFlushAt,
+    });
+  } catch (err) {
+    await setConnectionStatus({
+      online: false,
+      lastError:
+        err instanceof Error
+          ? `Collector unreachable on 127.0.0.1:${cfg.port} (${err.message})`
+          : `Collector unreachable on 127.0.0.1:${cfg.port}`,
+      lastFlushAt: "",
+    });
+  }
+}
 
 async function deliverQueue(): Promise<void> {
   const queue = await getRetryQueue();
@@ -23,7 +82,7 @@ async function deliverQueue(): Promise<void> {
   if (!cfg.localToken) {
     await setConnectionStatus({
       online: false,
-      lastError: "Set local_token from `focus-shield-collector init`",
+      lastError: "Paste local_token from `make collector-init`",
       lastFlushAt: "",
     });
     return;
@@ -38,6 +97,7 @@ async function deliverQueue(): Promise<void> {
         Authorization: `Bearer ${cfg.localToken}`,
       },
       body: JSON.stringify({ events: queue }),
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
 
     if (resp.ok) {
@@ -52,13 +112,19 @@ async function deliverQueue(): Promise<void> {
 
     await setConnectionStatus({
       online: false,
-      lastError: `Collector HTTP ${resp.status}`,
+      lastError:
+        resp.status === 401
+          ? "Invalid local_token (HTTP 401)"
+          : `Collector HTTP ${resp.status}`,
       lastFlushAt: "",
     });
   } catch (err) {
     await setConnectionStatus({
       online: false,
-      lastError: err instanceof Error ? err.message : "Collector unreachable",
+      lastError:
+        err instanceof Error
+          ? `Collector unreachable (${err.message})`
+          : "Collector unreachable",
       lastFlushAt: "",
     });
   }
@@ -115,7 +181,20 @@ async function startTrackingTab(tab: chrome.tabs.Tab): Promise<void> {
   }
 }
 
-async function syncFocusedTab(): Promise<void> {
+async function getCurrentNormalTab(requireFocused: boolean): Promise<chrome.tabs.Tab | null> {
+  try {
+    const win = await chrome.windows.getLastFocused({ windowTypes: ["normal"] });
+    if (win.id === undefined || (requireFocused && !win.focused)) {
+      return null;
+    }
+    const tabs = await chrome.tabs.query({ active: true, windowId: win.id });
+    return tabs[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function syncFocusedTab(requireFocused = true): Promise<void> {
   const cfg = await loadConfig();
   if (cfg.paused) {
     await closeAndEnqueueCurrentSession(Date.now());
@@ -128,18 +207,14 @@ async function syncFocusedTab(): Promise<void> {
     return;
   }
 
-  const win = await chrome.windows.getLastFocused();
-  if (!win.focused || win.id === undefined) {
-    await closeAndEnqueueCurrentSession(Date.now());
+  const tab = await getCurrentNormalTab(requireFocused);
+  if (!tab) {
+    if (requireFocused) {
+      await closeAndEnqueueCurrentSession(Date.now());
+    }
     return;
   }
-
-  const tabs = await chrome.tabs.query({ active: true, windowId: win.id });
-  if (tabs.length === 0) {
-    await closeAndEnqueueCurrentSession(Date.now());
-    return;
-  }
-  await startTrackingTab(tabs[0]);
+  await startTrackingTab(tab);
 }
 
 async function handleHeartbeatAlarm(): Promise<void> {
@@ -149,7 +224,12 @@ async function handleHeartbeatAlarm(): Promise<void> {
     return;
   }
 
-  const active = await getActiveSession();
+  let active = await getActiveSession();
+  if (!active) {
+    await syncFocusedTab(true);
+    active = await getActiveSession();
+  }
+
   const nowMs = Date.now();
   if (active) {
     const interval = buildIntervalPayload(active.domain, active.startedAtMs, nowMs);
@@ -173,16 +253,21 @@ function ensureAlarm(): void {
 
 chrome.runtime.onInstalled.addListener(() => {
   ensureAlarm();
-  void syncFocusedTab();
+  void syncFocusedTab(false);
+  void checkCollectorHealth();
 });
 
 chrome.runtime.onStartup.addListener(() => {
   ensureAlarm();
-  void syncFocusedTab();
+  void syncFocusedTab(true);
+  void checkCollectorHealth();
 });
 
 chrome.tabs.onActivated.addListener((activeInfo) => {
-  void chrome.tabs.get(activeInfo.tabId).then((tab) => startTrackingTab(tab));
+  void chrome.tabs
+    .get(activeInfo.tabId)
+    .then((tab) => startTrackingTab(tab))
+    .catch(() => undefined);
 });
 
 chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
@@ -196,14 +281,14 @@ chrome.windows.onFocusChanged.addListener((windowId) => {
     void closeAndEnqueueCurrentSession(Date.now());
     return;
   }
-  void syncFocusedTab();
+  void syncFocusedTab(true);
 });
 
 chrome.idle.onStateChanged.addListener((newState) => {
   if (newState !== "active") {
     void closeAndEnqueueCurrentSession(Date.now());
   } else {
-    void syncFocusedTab();
+    void syncFocusedTab(true);
   }
 });
 
@@ -216,15 +301,22 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   const handle = async (): Promise<unknown> => {
     if (message?.type === "GET_STATE") {
+      // Opening the popup on macOS can briefly trigger WINDOW_ID_NONE; inspect the
+      // active normal tab and ping /health so the popup always shows live status.
+      await syncFocusedTab(false);
+      await checkCollectorHealth();
       const [config, session, queue, status] = await Promise.all([
         loadConfig(),
         getActiveSession(),
         getRetryQueue(),
         getConnectionStatus(),
       ]);
+      const fallbackTab = session ? null : await getCurrentNormalTab(false);
+      const activeDomain =
+        session?.domain ?? (fallbackTab ? getTrackableDomain(fallbackTab) : null);
       return {
         config,
-        activeDomain: session?.domain ?? null,
+        activeDomain,
         queuedCount: queue.length,
         status,
       };
@@ -235,7 +327,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         port: Number(message.port) || 47123,
         localToken: String(message.localToken ?? "").trim(),
       });
+      await checkCollectorHealth();
       await deliverQueue();
+      await syncFocusedTab(false);
       return { ok: true, config: updated };
     }
 
@@ -245,7 +339,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       if (updated.paused) {
         await closeAndEnqueueCurrentSession(Date.now());
       } else {
-        await syncFocusedTab();
+        await syncFocusedTab(false);
       }
       return { ok: true, paused: updated.paused };
     }
@@ -253,6 +347,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return { ok: false };
   };
 
-  void handle().then(sendResponse);
+  void handle()
+    .then(sendResponse)
+    .catch((err: unknown) => {
+      sendResponse({
+        ok: false,
+        error: err instanceof Error ? err.message : "Extension background error",
+      });
+    });
   return true;
 });

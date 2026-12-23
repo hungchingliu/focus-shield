@@ -48,9 +48,9 @@ Have 4 browser tabs open (AWS SSM URLs shown; locally UI is `:3000` and Airflow 
 - Switch to **Grafana Ops Dashboard** (`http://localhost:3001/`):
   - Show both Cold Path panels (5 sources, `p95` batch duration, invalid poison-pill isolation, SQS Main vs. DLQ depth) and Hot Path panels (events consumed by both consumer groups, alerts fired by rule, Redpanda consumer lag returning to `0`, stream DLQ, and S3 Cold Archiver flushes).
 
-### Minute 7–10: Cloud Security, FinOps & AI Co-Development Workflow (`M4`–`M7`)
-- Show [`infra/terraform/compute_k3s.tf`](../infra/terraform/compute_k3s.tf) (zero inbound SG rules by default, `IMDSv2` `hop_limit = 2`, SSM keyless access), [`.github/workflows/deploy-aws.yml`](../.github/workflows/deploy-aws.yml) (2-stage Terraform `plan` → manual approval → `apply` + keyless SSM Helm deploy + SQS drain wait + Airflow `auto_discover` trigger), and [`docs/adr/`](adr/) (`ADR-0001`, `ADR-0002`, `ADR-0005`).
-- Briefly highlight [`docs/SPEC.md`](SPEC.md), [`docs/devlog/`](devlog/) (`M0`–`M7`), and [`AGENTS.md`](../AGENTS.md) as proof of disciplined, auditable AI co-development.
+### Minute 7–10: Cloud Security, Real Edge Collectors & AI Co-Development Workflow (`M4`–`M8`)
+- Show [`infra/terraform/compute_k3s.tf`](../infra/terraform/compute_k3s.tf) (zero inbound SG rules by default, `IMDSv2` `hop_limit = 2`, SSM keyless access), [`.github/workflows/deploy-aws.yml`](../.github/workflows/deploy-aws.yml) (2-stage Terraform `plan` → manual approval → `apply` + keyless SSM Helm deploy + SQS drain wait + Airflow `auto_discover` trigger), and [`docs/adr/`](adr/) (`ADR-0001`, `ADR-0002`, `ADR-0005`, `ADR-0006`).
+- Briefly highlight [`docs/SPEC.md`](SPEC.md), [`docs/devlog/`](devlog/) (`M0`–`M8`), and [`AGENTS.md`](../AGENTS.md) as proof of disciplined, auditable AI co-development.
 
 ---
 
@@ -91,3 +91,8 @@ Have 4 browser tabs open (AWS SSM URLs shown; locally UI is `:3000` and Airflow 
 
 ### 9. Why a Kubernetes `Job`/`CronJob` for the generator instead of an Airflow DAG?
 - **Producer/Consumer Decoupling**: In production, devices push telemetry to S3 or Ingest API without knowing Airflow exists. Keeping mock backfills (`Job`) and optional continuous drops (`CronJob`) as standalone K8s workloads preserves that event-driven contract, reserving Airflow for downstream OLAP rollups (`auto_discover` + reconciliation) and future pull-based SaaS connectors (like Google Calendar API).
+
+### 10. How do real macOS & Chrome collectors ship telemetry without opening EC2 ports, leaking privacy, or double-counting? (`M8`, [`ADR-0006`](adr/0006-zero-ingress-edge-collectors.md))
+- **Local Endpoint Edge Hub (Zero Cloud Secrets in Chrome)**: The Chrome Manifest V3 extension (`services/browser-ext/`) holds zero AWS/API keys and requests minimal permissions (`tabs`, `idle`, `alarms`, `storage` — no `<all_urls>`, no content scripts). It strips URLs to domain-only, ignores Incognito, persists state in `chrome.storage.session` across MV3's 30s worker sleep, chunks continuous sessions every 60s via `chrome.alarms` (so `doomscrolling_streak` fires live while watching), and posts only to loopback `127.0.0.1:47123` with a per-install Bearer token.
+- **Zero-Permission macOS Capture & Browser Deduplication**: `services/collector/` polls foreground app (`NSWorkspace` / `lsappinfo`) and hardware `HIDIdleTime` (`Quartz` / `ioreg`) every 5s with zero Accessibility/Screen Recording prompts, hashes window titles (`sha256`), drops denylisted apps (`1Password`, `Keychain Access`, `loginwindow`), and suppresses generic `"Google Chrome"` macOS intervals while `browser-ext` is active (`dedupe_browser_apps = true`) so Chrome usage is never double-counted.
+- **Offline Durability & Zero-Ingress Cloud Ingest**: Every interval lands in a local **SQLite WAL spool** (`~/.focus-shield/spool.db`) and ships via **`HybridTransport`**: live HTTP (`POST /v1/ingest/events` → Redpanda) when reachable, automatic **write-only S3 Cold Path fallback** (`s3:PutObject` scoped strictly to `raw/macos-window/*` & `raw/browser-ext/*`) after `300s` when offline or EC2 is off. On AWS, EC2 keeps **0 inbound SG rules** using SSM for dev/ops or an opt-in outbound `cloudflared` Zero-Trust Tunnel pointing exclusively to an isolated `focus-shield-ingest` pod (`API_MODE=ingest`, zero DB secrets).

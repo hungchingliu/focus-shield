@@ -13,6 +13,9 @@ dependencies = [
     "focus-shield-stream-worker",
 ]
 
+[project.optional-dependencies]
+macos = ["focus-shield-collector[macos]"]
+
 [dependency-groups]
 dev = [
     "boto3-stubs[s3,sqs]>=1.35.0",

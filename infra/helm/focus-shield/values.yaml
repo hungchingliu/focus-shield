@@ -26,6 +26,7 @@ secrets:
   grafanaAdminUser: admin
   grafanaAdminPassword: admin_demo_change_me
   ingestApiKey: focus-shield-ingest-dev-key
+  cloudflareTunnelToken: ""
 
 persistence:
   enabled: true
@@ -97,6 +98,36 @@ api:
       cpu: 500m
       memory: 384Mi
 
+# Opt-in dedicated Ingest Plane (API_MODE=ingest, zero Postgres/ClickHouse secrets).
+# Pair with api.mode=query for strict 3-plane isolation.
+ingestGateway:
+  enabled: false
+  replicas: 1
+  corsOrigins: "*"
+  service:
+    type: ClusterIP
+  resources:
+    requests:
+      cpu: 50m
+      memory: 96Mi
+    limits:
+      cpu: 300m
+      memory: 256Mi
+
+# Opt-in outbound-only Zero-Trust Edge Tunnel (keeps EC2 SG at 0 inbound rules).
+# Provide secrets.cloudflareTunnelToken via --set or K8s secret; point tunnel route to http://focus-shield-ingest:8000.
+cloudflareTunnel:
+  enabled: false
+  replicas: 1
+  image: cloudflare/cloudflared:2024.12.2
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      cpu: 150m
+      memory: 128Mi
+
 redpanda:
   image: docker.redpanda.com/redpandadata/redpanda:v24.2.12
   memoryCap: 384M
@@ -113,6 +144,7 @@ streamWorker:
   imageName: focus-shield-stream-worker
   s3FlushMaxEvents: 50
   s3FlushIntervalSec: 30
+  alertTimezone: Asia/Taipei
   resources:
     requests:
       cpu: 100m

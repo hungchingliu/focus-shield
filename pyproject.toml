@@ -6,11 +6,15 @@ requires-python = ">=3.11,<3.14"
 dependencies = [
     "focus-shield-airflow",
     "focus-shield-api",
+    "focus-shield-collector",
     "focus-shield-contracts",
     "focus-shield-etl-worker",
     "focus-shield-generator",
     "focus-shield-stream-worker",
 ]
+
+[project.optional-dependencies]
+macos = ["focus-shield-collector[macos]"]
 
 [dependency-groups]
 dev = [
@@ -30,6 +34,7 @@ members = [
     "services/stream-worker",
     "services/airflow",
     "services/api",
+    "services/collector",
 ]
 
 [tool.uv.sources]
@@ -39,6 +44,7 @@ focus-shield-etl-worker = { workspace = true }
 focus-shield-stream-worker = { workspace = true }
 focus-shield-airflow = { workspace = true }
 focus-shield-api = { workspace = true }
+focus-shield-collector = { workspace = true }
 
 [tool.ruff]
 target-version = "py311"
@@ -56,6 +62,7 @@ known-first-party = [
     "focus_shield_stream",
     "focus_shield_airflow",
     "focus_shield_api",
+    "focus_shield_collector",
 ]
 
 [tool.ruff.lint.per-file-ignores]
@@ -74,13 +81,18 @@ mypy_path = [
     "services/stream-worker/src",
     "services/airflow/src",
     "services/api/src",
+    "services/collector/src",
 ]
-exclude = ["^infra/", "^services/web-ui/"]
+exclude = ["^infra/", "^services/web-ui/", "^services/browser-ext/"]
 
 [[tool.mypy.overrides]]
 module = [
     "aiokafka",
     "aiokafka.*",
+    "AppKit",
+    "AppKit.*",
+    "Quartz",
+    "Quartz.*",
     "clickhouse_connect",
     "clickhouse_connect.*",
     "airflow.*",

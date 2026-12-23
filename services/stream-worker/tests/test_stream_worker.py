@@ -112,22 +112,54 @@ def test_ping_burst_fires_on_rapid_events() -> None:
 
 
 def test_late_night_guard_only_triggers_during_quiet_hours() -> None:
+    # Default timezone is Asia/Taipei (UTC+8): quiet hours 23:00-05:59 TPE = 15:00-21:59 UTC
     engine = SlidingWindowAlertEngine(
         AlertEngineConfig(
             late_night_start_hour_utc=23,
             late_night_end_hour_utc=6,
+            timezone_name="Asia/Taipei",
             doomscrolling_threshold_sec=99999,
             ping_burst_threshold=99,
         )
     )
-    daytime = _make_event(started_at=datetime(2026, 12, 18, 14, 0, 0, tzinfo=UTC), duration_sec=120)
+    # 08:00 UTC = 16:00 Asia/Taipei (daytime) -> no alert
+    daytime = _make_event(started_at=datetime(2026, 12, 18, 8, 0, 0, tzinfo=UTC), duration_sec=120)
     assert engine.evaluate(daytime) == []
 
-    night = _make_event(started_at=datetime(2026, 12, 18, 23, 30, 0, tzinfo=UTC), duration_sec=180)
+    # 15:30 UTC = 23:30 Asia/Taipei (quiet hours) -> WARNING alert in Asia/Taipei
+    night = _make_event(
+        started_at=datetime(2026, 12, 18, 15, 30, 0, tzinfo=UTC),
+        duration_sec=180,
+        app_name="threads.com",
+    )
     alerts = engine.evaluate(night)
     assert len(alerts) == 1
     assert alerts[0].rule_id == AlertRuleId.LATE_NIGHT_GUARD
     assert alerts[0].severity == AlertSeverity.WARNING
+    assert "23:30 (Asia/Taipei)" in alerts[0].message
+    assert alerts[0].metadata["timezone"] == "Asia/Taipei"
+
+    # Explicit UTC override still works cleanly
+    utc_engine = SlidingWindowAlertEngine(
+        AlertEngineConfig(
+            late_night_start_hour_utc=23,
+            late_night_end_hour_utc=6,
+            timezone_name="UTC",
+            doomscrolling_threshold_sec=99999,
+            ping_burst_threshold=99,
+        )
+    )
+    assert (
+        utc_engine.evaluate(
+            _make_event(started_at=datetime(2026, 12, 18, 15, 30, 0, tzinfo=UTC), duration_sec=120)
+        )
+        == []
+    )
+    utc_alerts = utc_engine.evaluate(
+        _make_event(started_at=datetime(2026, 12, 18, 23, 30, 0, tzinfo=UTC), duration_sec=120)
+    )
+    assert len(utc_alerts) == 1
+    assert "23:30 (UTC)" in utc_alerts[0].message
 
 
 class _FakeCursor:

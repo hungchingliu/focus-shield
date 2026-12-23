@@ -52,7 +52,7 @@ export function KpiCards({ trends, categories, totalDurationSec }: KpiCardsProps
           <Activity className="h-4 w-4 text-emerald-500" />
         </div>
         <p className="mt-2 text-2xl font-bold text-slate-900">{formatDuration(dailyAvgSec)}</p>
-        <p className="mt-1 text-xs text-slate-500">Average per active UTC day</p>
+        <p className="mt-1 text-xs text-slate-500">Average per active day</p>
       </div>
 
       <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">

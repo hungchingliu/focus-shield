@@ -114,3 +114,9 @@ variable "ghcr_owner" {
   type        = string
   default     = "hungchingliu"
 }
+
+variable "enable_collector_s3_iam" {
+  description = "Create a least-privilege write-only IAM user/policy allowing local macOS/Chrome edge collectors to s3:PutObject into raw/macos-window/* and raw/browser-ext/* ($0/mo Cold Path even when EC2 is off)."
+  type        = bool
+  default     = false
+}

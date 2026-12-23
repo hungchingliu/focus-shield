@@ -1,6 +1,6 @@
 import { Database, X } from "lucide-react";
 import type { AppBreakdownItem, RawEventDrilldownItem } from "../types/api";
-import { categoryColor, formatDuration, formatUtcTime } from "../utils/format";
+import { categoryColor, formatDuration, formatTaipeiTime } from "../utils/format";
 
 interface RawSessionDrawerProps {
   selectedApp: AppBreakdownItem | null;
@@ -85,7 +85,7 @@ export function RawSessionDrawer({
                         {ev.title || "(Untitled activity)"}
                       </p>
                       <p className="mt-1 font-mono text-xs text-slate-500">
-                        {formatUtcTime(ev.started_at)} → {formatUtcTime(ev.ended_at)}
+                        {formatTaipeiTime(ev.started_at)} → {formatTaipeiTime(ev.ended_at)}
                       </p>
                     </div>
                     <span className="shrink-0 rounded-md bg-indigo-50 px-2 py-1 text-xs font-semibold text-indigo-700">

@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "FocusShield Domain Tracker",
+  "version": "0.1.0",
+  "description": "Privacy-first domain-only Chrome screen time collector sending intervals to the local FocusShield Edge Collector (127.0.0.1).",
+  "permissions": ["tabs", "idle", "alarms", "storage"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "FocusShield",
+    "default_popup": "popup.html"
+  }
+}

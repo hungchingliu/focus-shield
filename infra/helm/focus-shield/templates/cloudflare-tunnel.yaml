@@ -1,0 +1,45 @@
+{{- if .Values.cloudflareTunnel.enabled }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: focus-shield-tunnel-secret
+  labels:
+    {{- include "focus-shield.componentLabels" (dict "root" . "component" "cloudflare-tunnel") | nindent 4 }}
+type: Opaque
+stringData:
+  TUNNEL_TOKEN: {{ required "secrets.cloudflareTunnelToken is required when cloudflareTunnel.enabled is true" .Values.secrets.cloudflareTunnelToken | quote }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: focus-shield-cloudflared
+  labels:
+    {{- include "focus-shield.componentLabels" (dict "root" . "component" "cloudflare-tunnel") | nindent 4 }}
+spec:
+  replicas: {{ .Values.cloudflareTunnel.replicas }}
+  selector:
+    matchLabels:
+      {{- include "focus-shield.selectorLabels" (dict "root" . "component" "cloudflare-tunnel") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "focus-shield.componentLabels" (dict "root" . "component" "cloudflare-tunnel") | nindent 8 }}
+    spec:
+      containers:
+        - name: cloudflared
+          image: {{ .Values.cloudflareTunnel.image }}
+          args:
+            - tunnel
+            - --no-autoupdate
+            - run
+          env:
+            # Dials outbound over TLS to Cloudflare Edge (EC2 Security Group stays at 0 inbound rules).
+            # Configure the tunnel public hostname in Cloudflare Zero Trust to target http://focus-shield-ingest:8000.
+            - name: TUNNEL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: focus-shield-tunnel-secret
+                  key: TUNNEL_TOKEN
+          resources:
+            {{- toYaml .Values.cloudflareTunnel.resources | nindent 12 }}
+{{- end }}

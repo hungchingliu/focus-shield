@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import defaultdict, deque
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from focus_shield.contracts import (
     ActivityCategory,
@@ -28,6 +29,7 @@ class AlertEngineConfig:
     ping_burst_critical: int = 20
     late_night_start_hour_utc: int = 23
     late_night_end_hour_utc: int = 6
+    timezone_name: str = "Asia/Taipei"
     cooldown_sec: int = 900
 
 
@@ -36,6 +38,10 @@ class SlidingWindowAlertEngine:
 
     def __init__(self, config: AlertEngineConfig | None = None) -> None:
         self._cfg = config or AlertEngineConfig()
+        try:
+            self._tz: ZoneInfo | None = ZoneInfo(self._cfg.timezone_name)
+        except ZoneInfoNotFoundError:
+            self._tz = None
         # device_id -> deque[(event_time_utc, duration_sec, app_name)]
         self._distraction_windows: dict[str, deque[tuple[datetime, int, str]]] = defaultdict(deque)
         # device_id -> deque[(event_time_utc, app_name)]
@@ -56,8 +62,13 @@ class SlidingWindowAlertEngine:
         bucket_size = max(self._cfg.cooldown_sec, 60)
         return str(int(ts.timestamp()) // bucket_size)
 
+    def _to_local_tz(self, ts: datetime) -> datetime:
+        if self._tz is not None:
+            return ts.astimezone(self._tz)
+        return ts.astimezone(UTC)
+
     def _is_late_night(self, ts: datetime) -> bool:
-        hour = ts.astimezone(UTC).hour
+        hour = self._to_local_tz(ts).hour
         start = self._cfg.late_night_start_hour_utc
         end = self._cfg.late_night_end_hour_utc
         if start > end:
@@ -159,11 +170,12 @@ class SlidingWindowAlertEngine:
                 )
             )
 
-        # 3. Late-night distraction guard (Social/Entertainment during UTC quiet hours)
-        start_utc = event.started_at.astimezone(UTC)
+        # 3. Late-night distraction guard (Social/Entertainment during local quiet hours)
+        start_local = self._to_local_tz(event.started_at)
+        tz_label = self._cfg.timezone_name if self._tz is not None else "UTC"
         if (
             event.category in DISTRACTION_CATEGORIES
-            and self._is_late_night(start_utc)
+            and self._is_late_night(start_local)
             and not self._is_in_cooldown(device_id, AlertRuleId.LATE_NIGHT_GUARD, ts)
         ):
             severity = (
@@ -187,13 +199,17 @@ class SlidingWindowAlertEngine:
                     title="Late-night screen guard triggered",
                     message=(
                         f"{event.device_name} used {event.app_name} ({event.category.value}) "
-                        f"at {start_utc.strftime('%H:%M')} UTC during quiet hours."
+                        f"at {start_local.strftime('%H:%M')} ({tz_label}) during quiet hours."
                     ),
                     window_sec=0,
                     observed_value=float(event.duration_sec),
                     threshold_value=float(self._cfg.late_night_start_hour_utc),
                     triggered_at=ts,
-                    metadata={"app_name": event.app_name, "category": event.category.value},
+                    metadata={
+                        "app_name": event.app_name,
+                        "category": event.category.value,
+                        "timezone": tz_label,
+                    },
                 )
             )
 

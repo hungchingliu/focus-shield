@@ -31,6 +31,7 @@ class StreamWorkerSettings(BaseSettings):
     ping_burst_critical: int = 20
     late_night_start_hour_utc: int = 23
     late_night_end_hour_utc: int = 6
+    alert_timezone: str = "Asia/Taipei"
     alert_cooldown_sec: int = 900  # 15 minutes
 
     # Kappa-Lite S3 Cold Path micro-batch archiver

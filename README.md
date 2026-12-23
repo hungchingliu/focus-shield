@@ -4,7 +4,7 @@
 
 **FocusShield** is an end-to-end **Kappa-Lite Hot + Cold** Screen Time analytics DataHub built to mirror a production multi-source telemetry & threat-data hub architecture — combining a **sub-second Redpanda/Kafka streaming alert path (Hot Path)** with a **durable S3 → SQS → ClickHouse → Airflow → PostgreSQL analytical lake & serving path (Cold Path)**, **strict App Plane vs. Ops/Dev Plane isolation over Zero-Ingress AWS SSM Port Forwarding**, **Prometheus/Grafana observability**, and **2-stage OIDC GitHub Actions Terraform + Helm CI/CD** (`$0/mo` locally; AWS Free Plan credits in `ap-southeast-2` or `~$0.14` per 2-hour Paid Plan demo; `$0/mo` after teardown).
 
-Every milestone (`M0`–`M7`) was co-developed with **Antigravity** using spec-first design, ADRs, Planning gates, automated verification scripts, and archived engineering artifacts in [`docs/devlog/`](docs/devlog/) and [`docs/agent-artifacts/`](docs/agent-artifacts/).
+Every milestone (`M0`–`M8`) was co-developed with **Antigravity** using spec-first design, ADRs, Planning gates, automated verification scripts, and archived engineering artifacts in [`docs/devlog/`](docs/devlog/) and [`docs/agent-artifacts/`](docs/agent-artifacts/).
 
 ---
 
@@ -12,9 +12,9 @@ Every milestone (`M0`–`M7`) was co-developed with **Antigravity** using spec-f
 
 ```mermaid
 flowchart LR
-    subgraph Producers["Producers (5 Heterogeneous Sources)"]
+    subgraph Producers["Producers (Mock + Real M8 Edge Collectors)"]
         Bulk["Batch Backfill CLI (1-30d realistic)"]
-        Live["Live Stream Sim / Future M8 Collectors"]
+        Live["macOS Edge Collector + Chrome MV3 / Stream Sim"]
     end
 
     subgraph HotPath["Hot Streaming Path (Sub-Second — Redpanda / Kafka)"]
@@ -128,7 +128,8 @@ FocusShield enforces a clean separation of concerns between **end-user product a
 - **Zero Double-Counting (End-to-End Idempotency)**: `ClickHouse ReplacingMergeTree(ingested_at)` + deterministic `uuid5` midnight UTC splitting + Airflow `FINAL` extraction + PostgreSQL `ON CONFLICT DO UPDATE` (and `ON CONFLICT (alert_id) DO NOTHING` on `focus_alerts`).
 - **5 Heterogeneous Sources, Zero Schema Migrations**: OCSF-style canonical envelope (`RawActivityEvent` with extensible `metadata` JSON) plus ETL/stream ping normalization (`parse_raw_record_json()`).
 - **Two-Tier Poison-Pill Isolation**: Record-level bad rows increment `focus_shield_etl_records_total{status="invalid"}` while valid rows succeed; corrupt files redrive to SQS DLQ (`focus-shield-ingest-dlq`) and malformed stream records route to Kafka DLQ (`focus_shield.events.dlq`).
-- **Modular `API_MODE=query|ingest|all` & Zero-Ingress FinOps**: `POST /v1/ingest/events` lives in an isolated router with zero database dependencies and is blocked (`403`) on App Plane `:80`, ready for a 1-line Helm split when real devices connect in M8. AWS deployments use 2-stage human-approved OIDC Terraform + keyless SSM Helm deploys (`action: up` / `deploy-app` / `down`).
+- **Real macOS + Chrome Telemetry Collectors (`M8`)**: Privacy-first local Edge Hub (`services/collector/` + Chrome Manifest V3 `services/browser-ext/`) holding **zero cloud secrets in Chrome**, hashing window titles (`sha256`), stripping URLs to domain-only, ignoring Incognito/denylisted apps, suppressing generic `"Google Chrome"` macOS intervals when `browser-ext` is active, buffering durably in SQLite WAL, and shipping via `HybridTransport` (live Hot Path HTTP + `$0/mo` write-only S3 Cold Path fallback). Paired with opt-in split `focus-shield-ingest` (`API_MODE=ingest`, zero DB secrets) + outbound-only `cloudflared` Zero-Trust Tunnel keeping EC2 Security Groups at **0 inbound rules**.
+- **Modular `API_MODE=query|ingest|all` & Zero-Ingress FinOps**: `POST /v1/ingest/events` lives in an isolated router with zero database dependencies and is blocked (`403`) on App Plane `:80`. AWS deployments use 2-stage human-approved OIDC Terraform + keyless SSM Helm deploys (`action: up` / `deploy-app` / `down`).
 
 ---
 
@@ -169,18 +170,22 @@ make stream-demo
 
 ### Verification Commands
 ```bash
-make lint          # ruff check . && mypy libs services (strict, 53 files)
-make test          # pytest across libs/contracts and all 5 Python services (58 tests)
+make lint          # ruff check . && mypy libs services (strict)
+make test          # pytest across libs/contracts and all 6 Python services
 make ui-lint       # ESLint on services/web-ui
 make ui-build      # TypeScript + Vite production build
+make ext-lint      # ESLint on Chrome MV3 extension (services/browser-ext)
+make ext-test      # Unit tests for Chrome MV3 domain & privacy filters
+make ext-build     # Build Chrome MV3 unpacked bundle (services/browser-ext/dist)
 make seed-backfill # 30-day realistic backfill + SQS drain + Airflow auto_discover rollup
 make stream-demo   # Fire doomscrolling, ping_burst & late_night alerts into Redpanda Hot Path
 make verify-m1     # S3 -> SQS -> ETL -> ClickHouse POC smoke test
 make verify-m2     # Airflow rollup -> PostgreSQL -> FastAPI -> React UI check
 make verify-m3     # 5 sources + ping adapter + duplicate idempotency + poison-pill & DLQ chaos
-make verify-m4     # Terraform fmt/validate + Helm lint/template (30 K8s manifests) + CI/CD check
+make verify-m4     # Terraform fmt/validate + Helm lint/template (default + split 3-plane) + CI/CD check
 make verify-m6     # 30-day realistic backfill -> ClickHouse -> Airflow auto_discover -> FastAPI check
 make verify-m7     # Read-only App Plane 403 + Redpanda live SSE alerts + Kafka DLQ + S3 bridge + Prometheus
+make verify-m8     # Real macOS + Chrome collector loopback auth, privacy, live alerts & S3 fallback E2E
 make down          # Stop local stack and clean volumes
 ```
 
@@ -193,14 +198,16 @@ For zero-ingress AWS deployment (2-stage GitHub Actions CD + `make aws-tunnel` /
 ```text
 focus-shield/
 ├── .github/workflows/
-│   ├── ci.yml                    # 5-job CI: Python, React, Terraform, Helm+kubeconform, 6-service multi-arch GHCR
+│   ├── ci.yml                    # 6-job CI: Python, React, Chrome Ext, Terraform, Helm+kubeconform, GHCR
 │   └── deploy-aws.yml            # 2-stage approved CD: OIDC + S3 lockfile Terraform + keyless SSM Helm + 30d seed
 ├── .agents/skills/devlog-commit/ # Antigravity milestone closeout & artifact archiving skill
 ├── AGENTS.md                     # Repo boundaries, naming conventions & verification gates
-├── Makefile                      # Unified dev, backfill, stream-demo, verify-m1..m4 & SSM tunnel commands
+├── Makefile                      # Unified dev, collector, ext, backfill, stream-demo, verify-m1..m8 & SSM commands
 ├── libs/
 │   └── contracts/                # Shared Pydantic v2 event, ping, streaming & API contracts (zero service imports)
 ├── services/
+│   ├── collector/                # macOS Edge Collector (NSWorkspace/idle, SQLite WAL spool, HTTP/S3/Hybrid, loopback)
+│   ├── browser-ext/              # Google Chrome Manifest V3 extension (domain-only, zero cloud secrets)
 │   ├── generator/                # 5-source backfill CLI (1-365d, realistic) + live stream burst simulator
 │   ├── etl-worker/               # Cold Path SQS consumer, ping adapter, midnight splitter, ClickHouse sink + metrics
 │   ├── stream-worker/            # Hot Path Redpanda worker (Group A Alert Engine + Group B S3 Cold Archiver)
@@ -209,21 +216,21 @@ focus-shield/
 │   └── web-ui/                   # Vite + React 18 + TypeScript + Recharts + LiveAlertsPanel (SSE) + read-only nginx
 ├── infra/
 │   ├── local/                    # 11-service Docker Compose, LocalStack init, DDLs, Redpanda, Prometheus & Grafana
-│   ├── terraform/                # AWS IaC (bootstrap OIDC/state + ephemeral zero-ingress S3/SQS/k3s stack)
-│   └── helm/focus-shield/        # Self-contained Helm v3 chart deploying 10 cloud workloads + seed Job/CronJob
-├── scripts/                      # Executable milestone verification gates (verify_m1..m4, m6, m7)
+│   ├── terraform/                # AWS IaC (bootstrap OIDC/state + zero-ingress S3/SQS/k3s + write-only collector IAM)
+│   └── helm/focus-shield/        # Helm v3 chart (10 workloads + opt-in split ingest gateway & Zero-Trust cloudflared)
+├── scripts/                      # Executable milestone verification gates (verify_m1..m4, m6, m7, m8)
 └── docs/
     ├── SPEC.md                   # Authoritative architecture, schemas, streaming, API & observability spec
-    ├── RUNBOOK.md                # GitHub Actions CD bootstrap, SSM tunnels, 30d backfill & stream demo guide
+    ├── RUNBOOK.md                # GitHub Actions CD bootstrap, SSM tunnels, 30d backfill, stream demo & M8 collectors
     ├── INTERVIEW_WALKTHROUGH.md  # 10-minute live demo script & senior system-design Q&A guide
-    ├── adr/                      # Architecture Decision Records (ADR-0001, ADR-0002, ADR-0005)
-    ├── devlog/                   # Structured milestone engineering logs (M0-M7)
+    ├── adr/                      # Architecture Decision Records (ADR-0001, ADR-0002, ADR-0005, ADR-0006)
+    ├── devlog/                   # Structured milestone engineering logs (M0-M8)
     └── agent-artifacts/          # Archived approved plans, walkthroughs & verification screenshots
 ```
 
 ---
 
-## Documentation & AI Co-Development Trail (`M0`–`M7`)
+## Documentation & AI Co-Development Trail (`M0`–`M8`)
 
 - **System Specification**: [`docs/SPEC.md`](docs/SPEC.md)
 - **AWS Operations & FinOps Runbook**: [`docs/RUNBOOK.md`](docs/RUNBOOK.md)
@@ -232,6 +239,7 @@ focus-shield/
   - [`ADR-0001 (AWS + OSS Stack & Cost Model)`](docs/adr/0001-aws-oss-stack-and-cost-model.md)
   - [`ADR-0002 (Python FastAPI, Intervals & React UI)`](docs/adr/0002-python-fastapi-intervals-and-react-ui.md)
   - [`ADR-0005 (Kappa-Lite Redpanda Streaming & Modular API_MODE)`](docs/adr/0005-kappa-lite-redpanda-streaming.md)
+  - [`ADR-0006 (Zero-Ingress Edge Collectors & Split Ingest Gateway)`](docs/adr/0006-zero-ingress-edge-collectors.md)
 - **Agent Harness & Workflow**: [`AGENTS.md`](AGENTS.md) · [`.agents/skills/devlog-commit/SKILL.md`](.agents/skills/devlog-commit/SKILL.md)
 
 ### Milestone Archive
@@ -246,3 +254,4 @@ focus-shield/
 | **M5** | Portfolio `README.md`, Interview Guide & Diagram Polish | [`m5-portfolio-polish.md`](docs/devlog/m5-portfolio-polish.md) | [`m5-plan.md`](docs/agent-artifacts/m5-plan.md) | [`m5-walkthrough.md`](docs/agent-artifacts/m5-walkthrough.md) |
 | **M6** | 30-Day Realistic Backfill, Range/`auto_discover` Rollups & Opt-In CronJob | [`m6-backfill-range-rollups.md`](docs/devlog/m6-backfill-range-rollups.md) | [`m6-plan.md`](docs/agent-artifacts/m6-plan.md) | [`m6-walkthrough.md`](docs/agent-artifacts/m6-walkthrough.md) |
 | **M7** | Kappa-Lite Redpanda Streaming Alerts, S3 Archiver, Modular `API_MODE` & Live SSE UI | [`m7-streaming-redpanda.md`](docs/devlog/m7-streaming-redpanda.md) | [`m7-plan.md`](docs/agent-artifacts/m7-plan.md) | [`m7-walkthrough.md`](docs/agent-artifacts/m7-walkthrough.md) |
+| **M8** | Real macOS + Chrome MV3 Collectors, Zero-Ingress Edge Hub & Split Ingest Gateway | [`m8-real-collectors.md`](docs/devlog/m8-real-collectors.md) | [`m8-plan.md`](docs/agent-artifacts/m8-plan.md) | [`m8-walkthrough.md`](docs/agent-artifacts/m8-walkthrough.md) |

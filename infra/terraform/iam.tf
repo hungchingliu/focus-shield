@@ -120,3 +120,33 @@ resource "aws_iam_role" "github_actions" {
   name               = "focus-shield-github-actions-role"
   assume_role_policy = data.aws_iam_policy_document.github_actions_assume[0].json
 }
+
+# Opt-in write-only IAM identity for personal macOS/Chrome Edge Collectors (Cold Path S3 fallback).
+# Grants s3:PutObject ONLY under raw/macos-window/* and raw/browser-ext/* (no read, list, or delete).
+resource "aws_iam_user" "edge_collector" {
+  count = var.enable_collector_s3_iam ? 1 : 0
+
+  name = "focus-shield-edge-collector"
+}
+
+data "aws_iam_policy_document" "edge_collector_s3_write_only" {
+  count = var.enable_collector_s3_iam ? 1 : 0
+
+  statement {
+    sid     = "AllowEdgeCollectorWriteOnlyRawLogs"
+    effect  = "Allow"
+    actions = ["s3:PutObject"]
+    resources = [
+      "${aws_s3_bucket.raw_logs.arn}/raw/macos-window/*",
+      "${aws_s3_bucket.raw_logs.arn}/raw/browser-ext/*",
+    ]
+  }
+}
+
+resource "aws_iam_user_policy" "edge_collector_s3_write_only" {
+  count = var.enable_collector_s3_iam ? 1 : 0
+
+  name   = "focus-shield-edge-collector-s3-write-only"
+  user   = aws_iam_user.edge_collector[0].name
+  policy = data.aws_iam_policy_document.edge_collector_s3_write_only[0].json
+}

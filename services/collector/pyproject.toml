@@ -1,0 +1,29 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "focus-shield-collector"
+version = "0.1.0"
+description = "FocusShield macOS Edge Collector & Local Loopback Hub for real Screen Time telemetry"
+requires-python = ">=3.11"
+dependencies = [
+    "boto3>=1.35.0",
+    "focus-shield-contracts",
+    "httpx>=0.27.0",
+    "pydantic>=2.9.0",
+    "pydantic-settings>=2.6.0",
+    "structlog>=24.4.0",
+]
+
+[project.optional-dependencies]
+macos = [
+    "pyobjc-framework-Cocoa>=10.3; sys_platform == 'darwin'",
+    "pyobjc-framework-Quartz>=10.3; sys_platform == 'darwin'",
+]
+
+[project.scripts]
+focus-shield-collector = "focus_shield_collector.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/focus_shield_collector"]

@@ -62,7 +62,7 @@ export function AppBreakdownTable({
                 <th className="px-4 py-3 font-medium">Device</th>
                 <th className="px-4 py-3 font-medium text-right">Sessions</th>
                 <th className="px-4 py-3 font-medium text-right">Avg Session</th>
-                <th className="px-4 py-3 font-medium text-right">Peak Hour</th>
+                <th className="px-4 py-3 font-medium text-right">Peak Hour (UTC+8)</th>
                 <th className="px-5 py-3 font-medium text-right">Total Duration</th>
                 <th className="w-10 px-2 py-3" />
               </tr>

@@ -73,6 +73,8 @@ spec:
               value: {{ .Values.streamWorker.s3FlushMaxEvents | quote }}
             - name: S3_FLUSH_INTERVAL_SEC
               value: {{ .Values.streamWorker.s3FlushIntervalSec | quote }}
+            - name: ALERT_TIMEZONE
+              value: {{ .Values.streamWorker.alertTimezone | default "Asia/Taipei" | quote }}
           readinessProbe:
             httpGet:
               path: /metrics

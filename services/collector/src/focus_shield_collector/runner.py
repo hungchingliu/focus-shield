@@ -10,6 +10,11 @@ import structlog
 from focus_shield_collector.aggregator import SOURCE_MACOS_WINDOW, SessionAggregator
 from focus_shield_collector.categorizer import ActivityCategorizer
 from focus_shield_collector.config import CollectorConfig
+from focus_shield_collector.ios_knowledge import (
+    IOS_WATERMARK_STATE_KEY,
+    SOURCE_IOS_SCREENTIME,
+    read_ios_screentime_events,
+)
 from focus_shield_collector.local_http import LocalLoopbackServer
 from focus_shield_collector.privacy import PrivacyFilter
 from focus_shield_collector.sensors import MacOSWindowSensor, WindowSensor
@@ -112,6 +117,74 @@ class CollectorRunner:
         )
         return count
 
+    def sync_ios_once(
+        self,
+        *,
+        db_path: Path | None = None,
+        since_days: int | None = None,
+        reset_watermark: bool = False,
+    ) -> dict[str, Any]:
+        """Read new synced iOS Screen Time rows from knowledgeC.db and enqueue them."""
+        resolved_path = db_path or Path(self._cfg.ios_knowledge_db_path).expanduser()
+        raw_wm = None if (reset_watermark or since_days is not None) else self._spool.get_state(
+            IOS_WATERMARK_STATE_KEY
+        )
+        since_pk = int(raw_wm) if raw_wm and raw_wm.isdigit() else 0
+
+        try:
+            result = read_ios_screentime_events(
+                db_path=resolved_path,
+                privacy=self._privacy,
+                categorizer=self._categorizer,
+                since_pk=since_pk,
+                since_days=since_days,
+                include_web_usage=self._cfg.ios_include_web_usage,
+                min_session_sec=self._cfg.min_session_sec,
+                device_name_overrides=self._cfg.ios_device_name_overrides,
+                bundle_overrides=self._cfg.ios_bundle_overrides,
+            )
+        except (FileNotFoundError, PermissionError, OSError) as exc:
+            self._logger.warning(
+                "ios_screentime_sync_skipped",
+                source=SOURCE_IOS_SCREENTIME,
+                db_path=str(resolved_path),
+                error=str(exc),
+            )
+            return {
+                "status": "skipped",
+                "error": str(exc),
+                "enqueued": 0,
+                "rows_scanned": 0,
+                "rows_dropped": 0,
+                "devices_seen": [],
+            }
+
+        enqueued = self._spool.enqueue(result.events)
+        prev_wm_str = self._spool.get_state(IOS_WATERMARK_STATE_KEY)
+        prev_wm = int(prev_wm_str) if prev_wm_str and prev_wm_str.isdigit() else 0
+        new_wm = result.max_pk if reset_watermark else max(prev_wm, result.max_pk)
+        if new_wm > 0:
+            self._spool.set_state(IOS_WATERMARK_STATE_KEY, str(new_wm))
+
+        if enqueued > 0 or result.rows_scanned > 0:
+            self._logger.info(
+                "ios_screentime_synced",
+                source=SOURCE_IOS_SCREENTIME,
+                enqueued=enqueued,
+                rows_scanned=result.rows_scanned,
+                rows_dropped=result.rows_dropped,
+                watermark_z_pk=new_wm,
+                devices_seen=result.devices_seen,
+            )
+        return {
+            "status": "ok",
+            "enqueued": enqueued,
+            "rows_scanned": result.rows_scanned,
+            "rows_dropped": result.rows_dropped,
+            "watermark_z_pk": new_wm,
+            "devices_seen": result.devices_seen,
+        }
+
     def flush_spool_once(
         self,
         *,
@@ -172,11 +245,18 @@ class CollectorRunner:
         )
 
         last_flush = time.monotonic()
+        last_ios_sync = 0.0
         iterations = 0
         try:
             while not self._stop_event.is_set():
                 self.poll_once()
                 now_mono = time.monotonic()
+                if self._cfg.enable_ios_screentime and (
+                    last_ios_sync == 0.0
+                    or (now_mono - last_ios_sync) >= self._cfg.ios_sync_interval_sec
+                ):
+                    self.sync_ios_once()
+                    last_ios_sync = now_mono
                 if (now_mono - last_flush) >= self._cfg.flush_interval_sec:
                     self.flush_spool_once()
                     last_flush = now_mono

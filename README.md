@@ -4,7 +4,7 @@
 
 **FocusShield** is an end-to-end **Kappa-Lite Hot + Cold** Screen Time analytics DataHub built to mirror a production multi-source telemetry & threat-data hub architecture — combining a **sub-second Redpanda/Kafka streaming alert path (Hot Path)** with a **durable S3 → SQS → ClickHouse → Airflow → PostgreSQL analytical lake & serving path (Cold Path)**, **strict App Plane vs. Ops/Dev Plane isolation over Zero-Ingress AWS SSM Port Forwarding**, **Prometheus/Grafana observability**, and **2-stage OIDC GitHub Actions Terraform + Helm CI/CD** (`$0/mo` locally; AWS Free Plan credits in `ap-southeast-2` or `~$0.14` per 2-hour Paid Plan demo; `$0/mo` after teardown).
 
-Every milestone (`M0`–`M8`) was co-developed with **Antigravity** using spec-first design, ADRs, Planning gates, automated verification scripts, and archived engineering artifacts in [`docs/devlog/`](docs/devlog/) and [`docs/agent-artifacts/`](docs/agent-artifacts/).
+Every milestone (`M0`–`M9`) was co-developed with **Antigravity** using spec-first design, ADRs, Planning gates, automated verification scripts, and archived engineering artifacts in [`docs/devlog/`](docs/devlog/) and [`docs/agent-artifacts/`](docs/agent-artifacts/).
 
 ---
 
@@ -128,7 +128,7 @@ FocusShield enforces a clean separation of concerns between **end-user product a
 - **Zero Double-Counting (End-to-End Idempotency)**: `ClickHouse ReplacingMergeTree(ingested_at)` + deterministic `uuid5` midnight UTC splitting + Airflow `FINAL` extraction + PostgreSQL `ON CONFLICT DO UPDATE` (and `ON CONFLICT (alert_id) DO NOTHING` on `focus_alerts`).
 - **5 Heterogeneous Sources, Zero Schema Migrations**: OCSF-style canonical envelope (`RawActivityEvent` with extensible `metadata` JSON) plus ETL/stream ping normalization (`parse_raw_record_json()`).
 - **Two-Tier Poison-Pill Isolation**: Record-level bad rows increment `focus_shield_etl_records_total{status="invalid"}` while valid rows succeed; corrupt files redrive to SQS DLQ (`focus-shield-ingest-dlq`) and malformed stream records route to Kafka DLQ (`focus_shield.events.dlq`).
-- **Real macOS + Chrome Telemetry Collectors (`M8`)**: Privacy-first local Edge Hub (`services/collector/` + Chrome Manifest V3 `services/browser-ext/`) holding **zero cloud secrets in Chrome**, hashing window titles (`sha256`), stripping URLs to domain-only, ignoring Incognito/denylisted apps, suppressing generic `"Google Chrome"` macOS intervals when `browser-ext` is active, buffering durably in SQLite WAL, and shipping via `HybridTransport` (live Hot Path HTTP + `$0/mo` write-only S3 Cold Path fallback). Paired with opt-in split `focus-shield-ingest` (`API_MODE=ingest`, zero DB secrets) + outbound-only `cloudflared` Zero-Trust Tunnel keeping EC2 Security Groups at **0 inbound rules**.
+- **Real macOS, Chrome & iPhone Telemetry Collectors (`M8`–`M9`)**: Privacy-first local Edge Hub (`services/collector/` + Chrome Manifest V3 `services/browser-ext/`) holding **zero cloud secrets in Chrome**, hashing window titles (`sha256`), stripping URLs to domain-only, ignoring Incognito/denylisted apps, suppressing generic `"Google Chrome"` macOS intervals when `browser-ext` is active, syncing real **iPhone Screen Time (`ios-screentime`)** via safe temp-snapshot reads of macOS `knowledgeC.db` (excluding local Mac rows via `ZSOURCE.ZDEVICEID IS NOT NULL` + incremental watermarks), buffering durably in SQLite WAL, and shipping via `HybridTransport` (live Hot Path HTTP + `$0/mo` write-only S3 Cold Path fallback). Paired with opt-in split `focus-shield-ingest` (`API_MODE=ingest`, zero DB secrets) + outbound-only `cloudflared` Zero-Trust Tunnel keeping EC2 Security Groups at **0 inbound rules**.
 - **Modular `API_MODE=query|ingest|all` & Zero-Ingress FinOps**: `POST /v1/ingest/events` lives in an isolated router with zero database dependencies and is blocked (`403`) on App Plane `:80`. AWS deployments use 2-stage human-approved OIDC Terraform + keyless SSM Helm deploys (`action: up` / `deploy-app` / `down`).
 
 ---
@@ -186,6 +186,7 @@ make verify-m4     # Terraform fmt/validate + Helm lint/template (default + spli
 make verify-m6     # 30-day realistic backfill -> ClickHouse -> Airflow auto_discover -> FastAPI check
 make verify-m7     # Read-only App Plane 403 + Redpanda live SSE alerts + Kafka DLQ + S3 bridge + Prometheus
 make verify-m8     # Real macOS + Chrome collector loopback auth, privacy, live alerts & S3 fallback E2E
+make verify-m9     # Real iOS knowledgeC.db sync, Mac exclusion, live doomscrolling alert & ClickHouse E2E
 make down          # Stop local stack and clean volumes
 ```
 
@@ -255,3 +256,4 @@ focus-shield/
 | **M6** | 30-Day Realistic Backfill, Range/`auto_discover` Rollups & Opt-In CronJob | [`m6-backfill-range-rollups.md`](docs/devlog/m6-backfill-range-rollups.md) | [`m6-plan.md`](docs/agent-artifacts/m6-plan.md) | [`m6-walkthrough.md`](docs/agent-artifacts/m6-walkthrough.md) |
 | **M7** | Kappa-Lite Redpanda Streaming Alerts, S3 Archiver, Modular `API_MODE` & Live SSE UI | [`m7-streaming-redpanda.md`](docs/devlog/m7-streaming-redpanda.md) | [`m7-plan.md`](docs/agent-artifacts/m7-plan.md) | [`m7-walkthrough.md`](docs/agent-artifacts/m7-walkthrough.md) |
 | **M8** | Real macOS + Chrome MV3 Collectors, Zero-Ingress Edge Hub & Split Ingest Gateway | [`m8-real-collectors.md`](docs/devlog/m8-real-collectors.md) | [`m8-plan.md`](docs/agent-artifacts/m8-plan.md) | [`m8-walkthrough.md`](docs/agent-artifacts/m8-walkthrough.md) |
+| **M9** | Real iPhone Screen Time (`ios-screentime`) via macOS `knowledgeC.db` & Incremental Watermark Sync | [`m9-ios-screentime.md`](docs/devlog/m9-ios-screentime.md) | [`m9-plan.md`](docs/agent-artifacts/m9-plan.md) | [`m9-walkthrough.md`](docs/agent-artifacts/m9-walkthrough.md) |

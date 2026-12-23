@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import signal
 import sys
 from pathlib import Path
 from typing import Any
 
+from focus_shield_collector.categorizer import ActivityCategorizer
 from focus_shield_collector.config import (
     DEFAULT_CONFIG_PATH,
     CollectorConfig,
@@ -14,6 +16,7 @@ from focus_shield_collector.config import (
     load_config,
     write_config,
 )
+from focus_shield_collector.ios_knowledge import inspect_knowledge_db
 from focus_shield_collector.launchd import install_launchd_agent, uninstall_launchd_agent
 from focus_shield_collector.logging import configure_logging
 from focus_shield_collector.runner import CollectorRunner
@@ -69,6 +72,36 @@ def _build_parser() -> argparse.ArgumentParser:
     sub.add_parser(
         "uninstall-launchd",
         help="Unload and remove ~/Library/LaunchAgents/com.focusshield.collector.plist",
+    )
+
+    p_ios_check = sub.add_parser(
+        "ios-check",
+        help="Inspect macOS knowledgeC.db for Full Disk Access and synced iPhone Screen Time",
+    )
+    p_ios_check.add_argument("--config", type=Path, default=None)
+    p_ios_check.add_argument("--db-path", type=Path, default=None)
+
+    p_ios_sync = sub.add_parser(
+        "ios-sync",
+        help="Sync iPhone Screen Time intervals from macOS knowledgeC.db into the spool",
+    )
+    p_ios_sync.add_argument("--config", type=Path, default=None)
+    p_ios_sync.add_argument("--db-path", type=Path, default=None)
+    p_ios_sync.add_argument(
+        "--days",
+        type=int,
+        default=None,
+        help="Optional lookback window in days for historical backfill (e.g. --days 7)",
+    )
+    p_ios_sync.add_argument(
+        "--reset-watermark",
+        action="store_true",
+        help="Ignore saved incremental watermark and re-scan knowledgeC.db (idempotent)",
+    )
+    p_ios_sync.add_argument(
+        "--flush",
+        action="store_true",
+        help="Immediately flush spooled events upstream after syncing",
     )
     return parser
 
@@ -174,6 +207,47 @@ def main(argv: list[str] | None = None) -> int:
         logger.info("launchd_agent_uninstalled", removed=removed)
         _write_json_stdout({"status": "removed" if removed else "not_found"})
         return 0
+
+    if args.command == "ios-check":
+        cfg = load_config(args.config)
+        resolved_db = args.db_path or Path(cfg.ios_knowledge_db_path).expanduser()
+        cat = ActivityCategorizer(
+            app_overrides=cfg.app_category_overrides,
+            domain_overrides=cfg.domain_category_overrides,
+        )
+        diag = inspect_knowledge_db(
+            db_path=resolved_db,
+            categorizer=cat,
+            device_name_overrides=cfg.ios_device_name_overrides,
+            bundle_overrides=cfg.ios_bundle_overrides,
+        )
+        _write_json_stdout(dataclasses.asdict(diag))
+        return 0 if diag.readable else 1
+
+    if args.command == "ios-sync":
+        cfg = load_config(args.config)
+        runner = CollectorRunner(config=cfg, logger=logger, enable_loopback=False)
+        try:
+            sync_summary = runner.sync_ios_once(
+                db_path=args.db_path,
+                since_days=args.days,
+                reset_watermark=bool(args.reset_watermark),
+            )
+            delivered = 0
+            transport = ""
+            if args.flush and sync_summary.get("status") == "ok":
+                while True:
+                    res = runner.flush_spool_once(ignore_backoff=True)
+                    if res is None:
+                        break
+                    delivered += res.delivered_count
+                    transport = res.transport
+            sync_summary["flushed_count"] = delivered
+            sync_summary["flush_transport"] = transport
+        finally:
+            runner._spool.close()
+        _write_json_stdout(sync_summary)
+        return 0 if sync_summary.get("status") == "ok" else 1
 
     if args.command == "run":
         cfg = load_config(args.config)

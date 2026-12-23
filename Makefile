@@ -1,4 +1,4 @@
-.PHONY: help sync lint format test ui-install ui-lint ui-build ui-dev ext-install ext-lint ext-test ext-build collector-init collector-run collector-status up stop start down logs seed-backfill stream-demo verify-m1 verify-m2 verify-m3 tf-init tf-validate tf-plan aws-up aws-down aws-tunnel aws-tunnel-ops aws-tunnel-airflow aws-tunnel-grafana aws-tunnel-api helm-lint verify-m4 verify-m6 verify-m7 verify-m8
+.PHONY: help sync lint format test ui-install ui-lint ui-build ui-dev ext-install ext-lint ext-test ext-build collector-init collector-run collector-status ios-check ios-sync up stop start down logs seed-backfill stream-demo verify-m1 verify-m2 verify-m3 tf-init tf-validate tf-plan aws-up aws-down aws-tunnel aws-tunnel-ops aws-tunnel-airflow aws-tunnel-grafana aws-tunnel-api helm-lint verify-m4 verify-m6 verify-m7 verify-m8 verify-m9
 
 DOCKER       ?= $(shell command -v docker 2>/dev/null || echo /Applications/Docker.app/Contents/Resources/bin/docker)
 COMPOSE_FILE := infra/local/docker-compose.yml
@@ -53,6 +53,16 @@ collector-run: ## Run foreground macOS edge collector + Chrome loopback hub (127
 
 collector-status: ## Show macOS edge collector config and SQLite WAL spool queue status
 	uv run focus-shield-collector status
+
+ios-check: ## Inspect macOS knowledgeC.db for Full Disk Access and synced iPhone Screen Time
+	uv run focus-shield-collector ios-check
+
+ios-sync: ## Sync iPhone Screen Time from macOS knowledgeC.db (optional DAYS=7) and flush upstream
+	@if [ -n "$$DAYS" ]; then \
+	  uv run focus-shield-collector ios-sync --days "$$DAYS" --flush; \
+	else \
+	  uv run focus-shield-collector ios-sync --flush; \
+	fi
 
 up: ## Start local Docker Compose stack (M1+)
 	$(DOCKER) compose -f $(COMPOSE_FILE) up -d --build
@@ -208,3 +218,6 @@ verify-m7: ## Run M7 Redpanda streaming, SSE, read-only App Plane, DLQ & S3 brid
 
 verify-m8: ## Run M8 macOS + Chrome collector loopback, privacy, Hot Path alerts & S3 fallback E2E verification
 	scripts/verify_m8_collectors.sh
+
+verify-m9: ## Run M9 iOS knowledgeC.db sync, Mac exclusion, live alert & ClickHouse E2E verification
+	scripts/verify_m9_ios.sh

@@ -286,7 +286,11 @@ make ext-install && make ext-build
 ### 6.3 Synced iPhone Screen Time (`ios-screentime` via macOS Biome SEGB v2 & `knowledgeC.db`, M9)
 Capture real iPhone app usage without building a native iOS app (supports both macOS 15+ **Apple Biome `App.InFocus/remote` SEGB v2** and legacy macOS 12–14 `knowledgeC.db`):
 1. On both **iPhone** and **Mac** (same Apple ID), enable **Settings → Screen Time → Share Across Devices**.
-2. On **Mac**, grant **System Settings → Privacy & Security → Full Disk Access** to your Terminal app (e.g., Terminal / iTerm2 / Warp) so `focus-shield-collector` can read temp-copied snapshots of `~/Library/Biome/streams/restricted/App.InFocus/remote/` and `~/Library/Application Support/Knowledge/knowledgeC.db` read-only.
+2. On **Mac**, for least-privilege background syncing (without granting Full Disk Access to Terminal or your general Python interpreter), build and load the dedicated signed macOS `.app` launcher:
+   ```bash
+   uv run focus-shield-collector install-launchd --app-bundle
+   ```
+   Then grant **System Settings → Privacy & Security → Full Disk Access** strictly to **`~/Applications/FocusShieldCollector.app`** and reload the agent (`launchctl kickstart -k gui/$(id -u)/com.focusshield.collector`). *(Or grant FDA temporarily to your Terminal for manual `make ios-check` / `make ios-sync` runs.)*
 3. Run the pre-flight diagnostic to verify readability and discovered iOS devices:
    ```bash
    make ios-check

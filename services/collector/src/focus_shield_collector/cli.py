@@ -21,7 +21,11 @@ from focus_shield_collector.ios_knowledge import (
     inspect_knowledge_db,
     lookup_single_syncpeer_ios_model,
 )
-from focus_shield_collector.launchd import install_launchd_agent, uninstall_launchd_agent
+from focus_shield_collector.launchd import (
+    DEFAULT_APP_BUNDLE_PATH,
+    install_launchd_agent,
+    uninstall_launchd_agent,
+)
 from focus_shield_collector.logging import configure_logging
 from focus_shield_collector.runner import CollectorRunner
 from focus_shield_collector.spool import SQLiteSpool
@@ -71,6 +75,15 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Install and start ~/Library/LaunchAgents/com.focusshield.collector.plist",
     )
     p_install.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH)
+    p_install.add_argument(
+        "--app-bundle",
+        action="store_true",
+        help=(
+            "Build & ad-hoc sign ~/Applications/FocusShieldCollector.app so macOS Full Disk "
+            "Access can be scoped strictly to FocusShield (not general Python or Terminal)"
+        ),
+    )
+    p_install.add_argument("--app-path", type=Path, default=DEFAULT_APP_BUNDLE_PATH)
     p_install.add_argument("--no-load", action="store_true")
 
     sub.add_parser(
@@ -203,9 +216,21 @@ def main(argv: list[str] | None = None) -> int:
         cfg_path: Path = args.config
         if not cfg_path.exists():
             write_config(CollectorConfig(), cfg_path)
-        plist = install_launchd_agent(config_path=cfg_path, load_now=not args.no_load)
-        logger.info("launchd_agent_installed", plist_path=str(plist))
-        _write_json_stdout({"status": "installed", "plist_path": str(plist)})
+        plist = install_launchd_agent(
+            config_path=cfg_path,
+            load_now=not args.no_load,
+            use_app_bundle=bool(args.app_bundle),
+            app_path=args.app_path,
+        )
+        logger.info(
+            "launchd_agent_installed",
+            plist_path=str(plist),
+            app_bundle=str(args.app_path) if args.app_bundle else "",
+        )
+        out: dict[str, Any] = {"status": "installed", "plist_path": str(plist)}
+        if args.app_bundle:
+            out["app_bundle_path"] = str(args.app_path)
+        _write_json_stdout(out)
         return 0
 
     if args.command == "uninstall-launchd":

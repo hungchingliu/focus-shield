@@ -9,7 +9,11 @@ import pytest
 
 from focus_shield_collector.categorizer import ActivityCategorizer
 from focus_shield_collector.config import CollectorConfig, TitleMode, load_config, write_config
-from focus_shield_collector.launchd import render_launchd_plist
+from focus_shield_collector.launchd import (
+    render_app_info_plist,
+    render_launchd_plist,
+    render_launcher_c_source,
+)
 from focus_shield_collector.local_http import LocalLoopbackServer
 from focus_shield_collector.logging import configure_logging
 from focus_shield_collector.privacy import PrivacyFilter
@@ -59,6 +63,29 @@ def test_config_roundtrip_and_launchd_plist(tmp_path: Path) -> None:
         "--config",
         str(cfg_path),
     ]
+
+    app_info = plistlib.loads(render_app_info_plist())
+    assert app_info["CFBundleIdentifier"] == "com.focusshield.collector"
+    assert app_info["LSUIElement"] is True
+
+    c_src = render_launcher_c_source(
+        collector_bin="/opt/venv/bin/focus-shield-collector",
+        config_path=cfg_path,
+    )
+    assert "execv(collector_bin, argv);" in c_src
+    assert "/opt/venv/bin/focus-shield-collector" in c_src
+
+    app_plist = plistlib.loads(
+        render_launchd_plist(
+            executable_path="/Applications/FocusShieldCollector.app/Contents/MacOS/FocusShieldCollector",
+            config_path=cfg_path,
+            program_arguments=[
+                "/Applications/FocusShieldCollector.app/Contents/MacOS/FocusShieldCollector"
+            ],
+            associated_bundle_id="com.focusshield.collector",
+        )
+    )
+    assert app_plist["AssociatedBundleIdentifiers"] == ["com.focusshield.collector"]
 
 
 def test_loopback_server_enforces_host_auth_and_privacy(tmp_path: Path) -> None:

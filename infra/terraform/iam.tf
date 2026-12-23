@@ -109,6 +109,8 @@ data "aws_iam_policy_document" "github_actions_assume" {
       values = [
         "repo:${var.github_repo}:ref:refs/heads/main",
         "repo:${replace(var.github_repo, "/", "@*/")}@*:ref:refs/heads/main",
+        "repo:${var.github_repo}:ref:refs/tags/v*",
+        "repo:${replace(var.github_repo, "/", "@*/")}@*:ref:refs/tags/v*",
       ]
     }
   }

@@ -46,6 +46,9 @@ DEFAULT_APP_CATEGORIES: dict[str, ActivityCategory] = {
     # Social
     "twitter": ActivityCategory.SOCIAL,
     "x": ActivityCategory.SOCIAL,
+    "threads": ActivityCategory.SOCIAL,
+    "facebook": ActivityCategory.SOCIAL,
+    "instagram": ActivityCategory.SOCIAL,
     # Reading
     "preview": ActivityCategory.READING,
     "books": ActivityCategory.READING,
@@ -73,10 +76,13 @@ DEFAULT_DOMAIN_CATEGORIES: dict[str, ActivityCategory] = {
     "x.com": ActivityCategory.SOCIAL,
     "twitter.com": ActivityCategory.SOCIAL,
     "instagram.com": ActivityCategory.SOCIAL,
+    "instagr.am": ActivityCategory.SOCIAL,
+    "threads.com": ActivityCategory.SOCIAL,
     "threads.net": ActivityCategory.SOCIAL,
     "reddit.com": ActivityCategory.SOCIAL,
     "old.reddit.com": ActivityCategory.SOCIAL,
     "facebook.com": ActivityCategory.SOCIAL,
+    "fb.com": ActivityCategory.SOCIAL,
     "tiktok.com": ActivityCategory.SOCIAL,
     "linkedin.com": ActivityCategory.SOCIAL,
     # Productivity

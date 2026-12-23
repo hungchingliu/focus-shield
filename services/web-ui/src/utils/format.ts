@@ -1,3 +1,22 @@
+export const DISPLAY_TIMEZONE = "Asia/Taipei";
+export const DISPLAY_TZ_OFFSET_HOURS = 8;
+export const DISPLAY_TZ_LABEL = "UTC+8";
+
+const TAIPEI_TIME_FMT = new Intl.DateTimeFormat("en-GB", {
+  timeZone: DISPLAY_TIMEZONE,
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
+});
+
+const TAIPEI_DATE_FMT = new Intl.DateTimeFormat("en-CA", {
+  timeZone: DISPLAY_TIMEZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
 export function formatDuration(totalSeconds: number): string {
   if (totalSeconds <= 0) return "0m";
   const hours = Math.floor(totalSeconds / 3600);
@@ -13,14 +32,15 @@ export function formatDuration(totalSeconds: number): string {
   return `${seconds}s`;
 }
 
-export function formatUtcTime(isoString: string): string {
+export function formatTaipeiTime(isoString: string): string {
   const dt = new Date(isoString);
   if (Number.isNaN(dt.getTime())) return isoString;
-  return dt.toISOString().slice(11, 19) + " UTC";
+  return `${TAIPEI_TIME_FMT.format(dt)} (${DISPLAY_TZ_LABEL})`;
 }
 
-export function formatPeakHour(hour: number): string {
-  return `${String(hour).padStart(2, "0")}:00 UTC`;
+export function formatPeakHour(hourUtc: number): string {
+  const localHour = ((hourUtc + DISPLAY_TZ_OFFSET_HOURS) % 24 + 24) % 24;
+  return `${String(localHour).padStart(2, "0")}:00 (${DISPLAY_TZ_LABEL})`;
 }
 
 export function shiftIsoDate(isoDate: string, deltaDays: number): string {
@@ -29,8 +49,8 @@ export function shiftIsoDate(isoDate: string, deltaDays: number): string {
   return dt.toISOString().slice(0, 10);
 }
 
-export function todayUtcIso(): string {
-  return new Date().toISOString().slice(0, 10);
+export function todayTaipeiIso(): string {
+  return TAIPEI_DATE_FMT.format(new Date());
 }
 
 const CATEGORY_COLORS: Record<string, string> = {

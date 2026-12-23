@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from aiokafka import AIOKafkaProducer
 
@@ -78,20 +79,26 @@ def build_scenario_payloads(
             records.append((ping.device_id, ping.model_dump_json()))
 
     if scenario in {StreamScenario.LATE_NIGHT, StreamScenario.ALL}:
-        # Late-night 23:35 UTC Social session triggering late_night_guard
-        late_start = anchor.replace(hour=23, minute=35, second=0, microsecond=0)
+        # Late-night 23:35 local quiet-hour Social session (defaults to Asia/Taipei -> 15:35 UTC)
+        tz_name = os.environ.get("ALERT_TIMEZONE", "Asia/Taipei")
+        local_tz = ZoneInfo(tz_name)
+        late_start = (
+            anchor.astimezone(local_tz)
+            .replace(hour=23, minute=35, second=0, microsecond=0)
+            .astimezone(UTC)
+        )
         late_ev = RawActivityEvent(
             event_id=uuid4(),
             source="ios-screentime-mock",
             device_id="ipad-air",
             device_name="iPad Air",
-            app_name="X",
+            app_name="Threads",
             title="Late night timeline scroll",
             category=ActivityCategory.SOCIAL,
             started_at=late_start,
             ended_at=late_start + timedelta(minutes=8),
             duration_sec=480,
-            metadata={"simulated_scenario": "late_night"},
+            metadata={"simulated_scenario": "late_night", "timezone": tz_name},
         )
         records.append((late_ev.device_id, late_ev.model_dump_json()))
 

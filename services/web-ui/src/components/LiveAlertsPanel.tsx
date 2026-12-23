@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { AlertTriangle, Bell, Info, Radio, ShieldAlert } from "lucide-react";
 import { getAlertStreamUrl, getAlerts } from "../api/client";
 import type { AlertSeverity, FocusAlertEvent } from "../types/api";
+import { formatTaipeiTime } from "../utils/format";
 
 interface LiveAlertsPanelProps {
   deviceId?: string;
@@ -29,9 +30,7 @@ const SEVERITY_STYLES: Record<
 };
 
 function formatAlertTime(iso: string): string {
-  const dt = new Date(iso);
-  if (Number.isNaN(dt.getTime())) return iso;
-  return dt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return formatTaipeiTime(iso);
 }
 
 export function LiveAlertsPanel({ deviceId }: LiveAlertsPanelProps) {

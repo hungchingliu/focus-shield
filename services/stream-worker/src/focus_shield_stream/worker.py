@@ -161,6 +161,7 @@ async def _run_alert_engine_loop(
             ping_burst_critical=settings.ping_burst_critical,
             late_night_start_hour_utc=settings.late_night_start_hour_utc,
             late_night_end_hour_utc=settings.late_night_end_hour_utc,
+            timezone_name=settings.alert_timezone,
             cooldown_sec=settings.alert_cooldown_sec,
         )
     )

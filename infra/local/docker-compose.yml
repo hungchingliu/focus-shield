@@ -177,6 +177,7 @@ services:
       STREAM_METRICS_PORT: 9102
       S3_FLUSH_MAX_EVENTS: 25
       S3_FLUSH_INTERVAL_SEC: 15
+      ALERT_TIMEZONE: Asia/Taipei
     depends_on:
       redpanda:
         condition: service_healthy

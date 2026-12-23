@@ -48,11 +48,20 @@ def test_categorizer_maps_apps_domains_and_user_overrides() -> None:
     )
     assert cat.categorize_app("Visual Studio Code") == ActivityCategory.PRODUCTIVITY
     assert cat.categorize_app("Slack") == ActivityCategory.COMMUNICATION
+    assert cat.categorize_app("Instagram") == ActivityCategory.SOCIAL
+    assert cat.categorize_app("Facebook") == ActivityCategory.SOCIAL
+    assert cat.categorize_app("Threads") == ActivityCategory.SOCIAL
     assert cat.categorize_app("CustomApp") == ActivityCategory.READING
     assert cat.categorize_app("UnknownTool") == ActivityCategory.OTHER
 
     assert cat.categorize_domain("youtube.com") == ActivityCategory.ENTERTAINMENT
     assert cat.categorize_domain("music.youtube.com") == ActivityCategory.ENTERTAINMENT
     assert cat.categorize_domain("x.com") == ActivityCategory.SOCIAL
+    assert cat.categorize_domain("threads.com") == ActivityCategory.SOCIAL
+    assert cat.categorize_domain("threads.net") == ActivityCategory.SOCIAL
+    assert cat.categorize_domain("facebook.com") == ActivityCategory.SOCIAL
+    assert cat.categorize_domain("m.facebook.com") == ActivityCategory.SOCIAL
+    assert cat.categorize_domain("fb.com") == ActivityCategory.SOCIAL
+    assert cat.categorize_domain("instagram.com") == ActivityCategory.SOCIAL
     assert cat.categorize_domain("internal.corp") == ActivityCategory.PRODUCTIVITY
     assert cat.categorize_domain("random-unlisted-site.xyz") == ActivityCategory.OTHER

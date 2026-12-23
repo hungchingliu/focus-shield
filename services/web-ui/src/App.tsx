@@ -23,10 +23,10 @@ import type {
   DeviceItem,
   RawEventDrilldownItem,
 } from "./types/api";
-import { shiftIsoDate, todayUtcIso } from "./utils/format";
+import { shiftIsoDate, todayTaipeiIso } from "./utils/format";
 
 export default function App() {
-  const defaultTo = todayUtcIso();
+  const defaultTo = todayTaipeiIso();
   const defaultFrom = shiftIsoDate(defaultTo, -6);
 
   const [preset, setPreset] = useState<RangePreset>("7d");
@@ -169,7 +169,7 @@ export default function App() {
 
   const handleSelectPreset = (nextPreset: "7d" | "14d" | "30d") => {
     const days = nextPreset === "7d" ? 6 : nextPreset === "14d" ? 13 : 29;
-    const end = todayUtcIso();
+    const end = todayTaipeiIso();
     setPreset(nextPreset);
     setToDate(end);
     setFromDate(shiftIsoDate(end, -days));
@@ -192,6 +192,9 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-3">
+            <span className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700">
+              Asia/Taipei (UTC+8)
+            </span>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700">
               <span
                 className={`h-2 w-2 rounded-full ${

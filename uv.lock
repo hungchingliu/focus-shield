@@ -556,6 +556,7 @@ dependencies = [
     { name = "focus-shield-contracts" },
     { name = "pydantic-settings" },
     { name = "structlog" },
+    { name = "tzdata" },
 ]
 
 [package.metadata]
@@ -565,6 +566,7 @@ requires-dist = [
     { name = "focus-shield-contracts", editable = "libs/contracts" },
     { name = "pydantic-settings", specifier = ">=2.6.0" },
     { name = "structlog", specifier = ">=24.4.0" },
+    { name = "tzdata", specifier = ">=2024.2" },
 ]
 
 [[package]]
@@ -579,6 +581,7 @@ dependencies = [
     { name = "psycopg2-binary" },
     { name = "pydantic-settings" },
     { name = "structlog" },
+    { name = "tzdata" },
 ]
 
 [package.metadata]
@@ -590,6 +593,7 @@ requires-dist = [
     { name = "psycopg2-binary", specifier = ">=2.9.9" },
     { name = "pydantic-settings", specifier = ">=2.6.0" },
     { name = "structlog", specifier = ">=24.4.0" },
+    { name = "tzdata", specifier = ">=2024.2" },
 ]
 
 [[package]]

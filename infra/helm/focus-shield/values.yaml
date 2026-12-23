@@ -144,6 +144,7 @@ streamWorker:
   imageName: focus-shield-stream-worker
   s3FlushMaxEvents: 50
   s3FlushIntervalSec: 30
+  alertTimezone: Asia/Taipei
   resources:
     requests:
       cpu: 100m

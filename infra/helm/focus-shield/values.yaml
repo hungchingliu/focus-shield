@@ -71,6 +71,7 @@ etlWorker:
 airflow:
   replicas: 1
   imageName: focus-shield-airflow
+  alertRetentionDays: 7
   service:
     type: ClusterIP
     nodePort: 30080

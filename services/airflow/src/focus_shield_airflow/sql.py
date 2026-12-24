@@ -240,3 +240,16 @@ SELECT
         )
     ) AS negative_rows
 """
+
+POSTGRES_CHECK_ALERTS_TABLE_SQL = """
+SELECT to_regclass('public.focus_alerts') IS NOT NULL AS alerts_table_exists
+"""
+
+POSTGRES_PRUNE_STALE_ALERTS_SQL = """
+WITH deleted AS (
+    DELETE FROM focus_alerts
+    WHERE triggered_at < NOW() - make_interval(days => %(retention_days)s)
+    RETURNING 1
+)
+SELECT COUNT(*) FROM deleted
+"""

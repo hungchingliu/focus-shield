@@ -47,15 +47,21 @@ def test_categorizer_maps_apps_domains_and_user_overrides() -> None:
         domain_overrides={"internal.corp": "Productivity"},
     )
     assert cat.categorize_app("Visual Studio Code") == ActivityCategory.PRODUCTIVITY
+    assert cat.categorize_app("Antigravity") == ActivityCategory.PRODUCTIVITY
+    assert cat.categorize_app("Mail") == ActivityCategory.PRODUCTIVITY
     assert cat.categorize_app("Slack") == ActivityCategory.COMMUNICATION
     assert cat.categorize_app("Instagram") == ActivityCategory.SOCIAL
     assert cat.categorize_app("Facebook") == ActivityCategory.SOCIAL
     assert cat.categorize_app("Threads") == ActivityCategory.SOCIAL
+    assert cat.categorize_app("Messenger") == ActivityCategory.SOCIAL
+    assert cat.categorize_app("JPTT") == ActivityCategory.ENTERTAINMENT
+    assert cat.categorize_app("Dcard") == ActivityCategory.ENTERTAINMENT
     assert cat.categorize_app("CustomApp") == ActivityCategory.READING
     assert cat.categorize_app("UnknownTool") == ActivityCategory.OTHER
 
     assert cat.categorize_domain("youtube.com") == ActivityCategory.ENTERTAINMENT
     assert cat.categorize_domain("music.youtube.com") == ActivityCategory.ENTERTAINMENT
+    assert cat.categorize_domain("dcard.tw") == ActivityCategory.ENTERTAINMENT
     assert cat.categorize_domain("x.com") == ActivityCategory.SOCIAL
     assert cat.categorize_domain("threads.com") == ActivityCategory.SOCIAL
     assert cat.categorize_domain("threads.net") == ActivityCategory.SOCIAL
@@ -63,5 +69,15 @@ def test_categorizer_maps_apps_domains_and_user_overrides() -> None:
     assert cat.categorize_domain("m.facebook.com") == ActivityCategory.SOCIAL
     assert cat.categorize_domain("fb.com") == ActivityCategory.SOCIAL
     assert cat.categorize_domain("instagram.com") == ActivityCategory.SOCIAL
+    assert cat.categorize_domain("messenger.com") == ActivityCategory.SOCIAL
+    assert cat.categorize_domain("aws.amazon.com") == ActivityCategory.PRODUCTIVITY
+    assert cat.categorize_domain("us-east-1.signin.aws") == ActivityCategory.PRODUCTIVITY
+    assert cat.categorize_domain("mail.google.com") == ActivityCategory.PRODUCTIVITY
+    assert cat.categorize_domain("mail.ntu.edu.tw") == ActivityCategory.PRODUCTIVITY
+    assert cat.categorize_domain("jobs.ashbyhq.com") == ActivityCategory.PRODUCTIVITY
+    assert cat.categorize_domain("jobs.siemens.com") == ActivityCategory.PRODUCTIVITY
+    assert cat.categorize_domain("104.com.tw") == ActivityCategory.PRODUCTIVITY
+    assert cat.categorize_domain("guide.1111.com.tw") == ActivityCategory.PRODUCTIVITY
+    assert cat.categorize_domain("levels.fyi") == ActivityCategory.PRODUCTIVITY
     assert cat.categorize_domain("internal.corp") == ActivityCategory.PRODUCTIVITY
     assert cat.categorize_domain("random-unlisted-site.xyz") == ActivityCategory.OTHER

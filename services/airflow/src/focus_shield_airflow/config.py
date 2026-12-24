@@ -21,3 +21,5 @@ class RollupSettings(BaseSettings):
     postgres_user: str = "focus_shield"
     postgres_password: str = "focus_shield"
     postgres_db: str = "focus_shield"
+
+    alert_retention_days: int = 7

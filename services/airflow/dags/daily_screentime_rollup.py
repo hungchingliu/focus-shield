@@ -13,6 +13,7 @@ from focus_shield_airflow.logging import configure_logging
 from focus_shield_airflow.rollup import (
     build_clickhouse_client,
     build_postgres_connection,
+    prune_stale_alerts,
     resolve_target_dates,
     rollup_dates_to_postgres,
     verify_rollup_quality_for_dates,
@@ -76,6 +77,13 @@ def _merge_run_conf() -> tuple[dict[str, Any], str]:
             maximum=8760,
             description="ClickHouse ingested_at lookback window (hours) when auto_discover=true.",
         ),
+        "alert_retention_days": Param(
+            default=None,
+            type=["null", "integer"],
+            minimum=1,
+            maximum=3650,
+            description="Optional override for focus_alerts retention window in days (default: 7).",
+        ),
     },
     default_args={
         "owner": "focus-shield",
@@ -120,9 +128,27 @@ def daily_screentime_rollup() -> None:
         finally:
             pg_conn.close()
 
+    @task(task_id="prune_stale_alerts")
+    def prune_alerts_task(_verified: dict[str, dict[str, int]]) -> dict[str, int]:
+        settings = RollupSettings()
+        logger = configure_logging(settings.service_name)
+        conf, _ = _merge_run_conf()
+        raw_retention = conf.get("alert_retention_days")
+        retention_days = (
+            int(raw_retention)
+            if raw_retention not in (None, "")
+            else settings.alert_retention_days
+        )
+        pg_conn = build_postgres_connection(settings)
+        try:
+            return prune_stale_alerts(pg_conn, retention_days=retention_days, logger=logger)
+        finally:
+            pg_conn.close()
+
     dates = resolve_dates_task()
     rolled = rollup_task(dates)
-    verify_task(rolled)
+    verified = verify_task(rolled)
+    prune_alerts_task(verified)
 
 
 daily_screentime_rollup()

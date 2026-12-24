@@ -10,6 +10,7 @@ from focus_shield_airflow.rollup import (
     RollupQualityError,
     discover_dirty_dates,
     extract_clickhouse_rollups,
+    prune_stale_alerts,
     resolve_target_dates,
     rollup_dates_to_postgres,
     upsert_postgres_summaries,
@@ -49,14 +50,20 @@ class FakePostgresCursor:
         self,
         *,
         fetchone_result: tuple[Any, ...] | None = None,
+        fetchone_results: Sequence[tuple[Any, ...] | None] | None = None,
+        fail_on_execute: bool = False,
         fail_on_executemany: bool = False,
     ) -> None:
         self._fetchone_result = fetchone_result
+        self._fetchone_queue = list(fetchone_results) if fetchone_results is not None else None
+        self._fail_on_execute = fail_on_execute
         self._fail_on_executemany = fail_on_executemany
         self.executed: list[tuple[str, Mapping[str, Any] | None]] = []
         self.executed_many: list[tuple[str, list[Mapping[str, Any]]]] = []
 
     def execute(self, query: str, params: Mapping[str, Any] | None = None) -> None:
+        if self._fail_on_execute:
+            raise RuntimeError("simulated execute error")
         self.executed.append((query, params))
 
     def executemany(self, query: str, vars_list: Iterable[Mapping[str, Any]]) -> None:
@@ -65,6 +72,8 @@ class FakePostgresCursor:
         self.executed_many.append((query, list(vars_list)))
 
     def fetchone(self) -> tuple[Any, ...] | None:
+        if self._fetchone_queue is not None:
+            return self._fetchone_queue.pop(0) if self._fetchone_queue else None
         return self._fetchone_result
 
     def __enter__(self) -> FakePostgresCursor:
@@ -369,3 +378,33 @@ def test_batch_rollup_and_verify_multiple_dates() -> None:
     verified = verify_rollup_quality_for_dates(["2026-12-15", "2026-12-16"], conn)
     assert verified["2026-12-15"]["device_total"] == 1200
     assert verified["2026-12-16"]["negative_rows"] == 0
+
+
+def test_prune_stale_alerts_deletes_old_rows_and_handles_missing_table() -> None:
+    cursor = FakePostgresCursor(fetchone_results=[(True,), (14,)])
+    conn = FakePostgresConnection(cursor)
+    res = prune_stale_alerts(conn, retention_days=7)
+    assert res == {"deleted_rows": 14, "retention_days": 7}
+    assert conn.committed is True
+    assert conn.rolled_back is False
+    assert len(cursor.executed) == 2
+    assert cursor.executed[1][1] == {"retention_days": 7}
+
+    # Graceful skip if focus_alerts table does not exist yet
+    missing_cursor = FakePostgresCursor(fetchone_results=[(False,)])
+    missing_conn = FakePostgresConnection(missing_cursor)
+    skipped = prune_stale_alerts(missing_conn, retention_days=7)
+    assert skipped == {"deleted_rows": 0, "retention_days": 7}
+    assert len(missing_cursor.executed) == 1
+
+    # Rollback on DB failure
+    err_cursor = FakePostgresCursor(fail_on_execute=True)
+    err_conn = FakePostgresConnection(err_cursor)
+    with pytest.raises(RuntimeError, match="simulated execute error"):
+        prune_stale_alerts(err_conn, retention_days=7)
+    assert err_conn.rolled_back is True
+    assert err_conn.committed is False
+
+    # Validation guard
+    with pytest.raises(ValueError, match="retention_days"):
+        prune_stale_alerts(conn, retention_days=0)

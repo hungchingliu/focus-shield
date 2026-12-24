@@ -4,9 +4,15 @@ from focus_shield.contracts import ActivityCategory
 
 DEFAULT_APP_CATEGORIES: dict[str, ActivityCategory] = {
     # Productivity & Engineering
+    "antigravity": ActivityCategory.PRODUCTIVITY,
     "visual studio code": ActivityCategory.PRODUCTIVITY,
     "code": ActivityCategory.PRODUCTIVITY,
     "cursor": ActivityCategory.PRODUCTIVITY,
+    "windsurf": ActivityCategory.PRODUCTIVITY,
+    "zed": ActivityCategory.PRODUCTIVITY,
+    "claude": ActivityCategory.PRODUCTIVITY,
+    "chatgpt": ActivityCategory.PRODUCTIVITY,
+    "codex": ActivityCategory.PRODUCTIVITY,
     "xcode": ActivityCategory.PRODUCTIVITY,
     "terminal": ActivityCategory.PRODUCTIVITY,
     "iterm2": ActivityCategory.PRODUCTIVITY,
@@ -27,12 +33,18 @@ DEFAULT_APP_CATEGORIES: dict[str, ActivityCategory] = {
     "keynote": ActivityCategory.PRODUCTIVITY,
     "notes": ActivityCategory.PRODUCTIVITY,
     "calendar": ActivityCategory.PRODUCTIVITY,
+    "mail": ActivityCategory.PRODUCTIVITY,
+    "apple mail": ActivityCategory.PRODUCTIVITY,
+    "gmail": ActivityCategory.PRODUCTIVITY,
+    "outlook": ActivityCategory.PRODUCTIVITY,
+    "microsoft outlook": ActivityCategory.PRODUCTIVITY,
+    "spark": ActivityCategory.PRODUCTIVITY,
+    "thunderbird": ActivityCategory.PRODUCTIVITY,
     # Communication
     "slack": ActivityCategory.COMMUNICATION,
     "discord": ActivityCategory.COMMUNICATION,
     "zoom.us": ActivityCategory.COMMUNICATION,
     "microsoft teams": ActivityCategory.COMMUNICATION,
-    "mail": ActivityCategory.COMMUNICATION,
     "messages": ActivityCategory.COMMUNICATION,
     "line": ActivityCategory.COMMUNICATION,
     "telegram": ActivityCategory.COMMUNICATION,
@@ -43,12 +55,15 @@ DEFAULT_APP_CATEGORIES: dict[str, ActivityCategory] = {
     "tv": ActivityCategory.ENTERTAINMENT,
     "vlc": ActivityCategory.ENTERTAINMENT,
     "steam": ActivityCategory.ENTERTAINMENT,
+    "jptt": ActivityCategory.ENTERTAINMENT,
+    "dcard": ActivityCategory.ENTERTAINMENT,
     # Social
     "twitter": ActivityCategory.SOCIAL,
     "x": ActivityCategory.SOCIAL,
     "threads": ActivityCategory.SOCIAL,
     "facebook": ActivityCategory.SOCIAL,
     "instagram": ActivityCategory.SOCIAL,
+    "messenger": ActivityCategory.SOCIAL,
     # Reading
     "preview": ActivityCategory.READING,
     "books": ActivityCategory.READING,
@@ -72,6 +87,8 @@ DEFAULT_DOMAIN_CATEGORIES: dict[str, ActivityCategory] = {
     "disneyplus.com": ActivityCategory.ENTERTAINMENT,
     "bilibili.com": ActivityCategory.ENTERTAINMENT,
     "open.spotify.com": ActivityCategory.ENTERTAINMENT,
+    "dcard.tw": ActivityCategory.ENTERTAINMENT,
+    "ptt.cc": ActivityCategory.ENTERTAINMENT,
     # Social (triggers doomscrolling_streak & late_night_guard)
     "x.com": ActivityCategory.SOCIAL,
     "twitter.com": ActivityCategory.SOCIAL,
@@ -83,26 +100,58 @@ DEFAULT_DOMAIN_CATEGORIES: dict[str, ActivityCategory] = {
     "old.reddit.com": ActivityCategory.SOCIAL,
     "facebook.com": ActivityCategory.SOCIAL,
     "fb.com": ActivityCategory.SOCIAL,
+    "messenger.com": ActivityCategory.SOCIAL,
     "tiktok.com": ActivityCategory.SOCIAL,
     "linkedin.com": ActivityCategory.SOCIAL,
-    # Productivity
+    # Productivity (engineering, cloud/AWS, mail, job search)
     "github.com": ActivityCategory.PRODUCTIVITY,
+    "github.io": ActivityCategory.PRODUCTIVITY,
     "gitlab.com": ActivityCategory.PRODUCTIVITY,
     "stackoverflow.com": ActivityCategory.PRODUCTIVITY,
     "docs.python.org": ActivityCategory.PRODUCTIVITY,
+    "aws.amazon.com": ActivityCategory.PRODUCTIVITY,
     "console.aws.amazon.com": ActivityCategory.PRODUCTIVITY,
     "ap-southeast-2.console.aws.amazon.com": ActivityCategory.PRODUCTIVITY,
+    "signin.aws": ActivityCategory.PRODUCTIVITY,
+    "awsapps.com": ActivityCategory.PRODUCTIVITY,
     "notion.so": ActivityCategory.PRODUCTIVITY,
     "linear.app": ActivityCategory.PRODUCTIVITY,
     "figma.com": ActivityCategory.PRODUCTIVITY,
     "calendar.google.com": ActivityCategory.PRODUCTIVITY,
     "docs.google.com": ActivityCategory.PRODUCTIVITY,
     "drive.google.com": ActivityCategory.PRODUCTIVITY,
+    "mail.google.com": ActivityCategory.PRODUCTIVITY,
+    "outlook.live.com": ActivityCategory.PRODUCTIVITY,
+    "outlook.office.com": ActivityCategory.PRODUCTIVITY,
+    "outlook.office365.com": ActivityCategory.PRODUCTIVITY,
+    "mail.yahoo.com": ActivityCategory.PRODUCTIVITY,
+    "mail.proton.me": ActivityCategory.PRODUCTIVITY,
+    "mail.ntu.edu.tw": ActivityCategory.PRODUCTIVITY,
     "chatgpt.com": ActivityCategory.PRODUCTIVITY,
     "claude.ai": ActivityCategory.PRODUCTIVITY,
     "gemini.google.com": ActivityCategory.PRODUCTIVITY,
+    "104.com.tw": ActivityCategory.PRODUCTIVITY,
+    "1111.com.tw": ActivityCategory.PRODUCTIVITY,
+    "cake.me": ActivityCategory.PRODUCTIVITY,
+    "cakeresume.com": ActivityCategory.PRODUCTIVITY,
+    "yourator.co": ActivityCategory.PRODUCTIVITY,
+    "indeed.com": ActivityCategory.PRODUCTIVITY,
+    "glassdoor.com": ActivityCategory.PRODUCTIVITY,
+    "levels.fyi": ActivityCategory.PRODUCTIVITY,
+    "leetcode.com": ActivityCategory.PRODUCTIVITY,
+    "neetcode.io": ActivityCategory.PRODUCTIVITY,
+    "hackerrank.com": ActivityCategory.PRODUCTIVITY,
+    "1point3acres.com": ActivityCategory.PRODUCTIVITY,
+    "ashbyhq.com": ActivityCategory.PRODUCTIVITY,
+    "greenhouse.io": ActivityCategory.PRODUCTIVITY,
+    "lever.co": ActivityCategory.PRODUCTIVITY,
+    "myworkdayjobs.com": ActivityCategory.PRODUCTIVITY,
+    "workday.com": ActivityCategory.PRODUCTIVITY,
+    "employeereferrals.com": ActivityCategory.PRODUCTIVITY,
+    "smartrecruiters.com": ActivityCategory.PRODUCTIVITY,
+    "icims.com": ActivityCategory.PRODUCTIVITY,
+    "wellfound.com": ActivityCategory.PRODUCTIVITY,
     # Communication
-    "mail.google.com": ActivityCategory.COMMUNICATION,
     "app.slack.com": ActivityCategory.COMMUNICATION,
     "discord.com": ActivityCategory.COMMUNICATION,
     "meet.google.com": ActivityCategory.COMMUNICATION,
@@ -113,7 +162,13 @@ DEFAULT_DOMAIN_CATEGORIES: dict[str, ActivityCategory] = {
     "wikipedia.org": ActivityCategory.READING,
     "en.wikipedia.org": ActivityCategory.READING,
     "arxiv.org": ActivityCategory.READING,
+    "blog.google": ActivityCategory.READING,
+    # Utilities
+    "google.com": ActivityCategory.UTILITIES,
 }
+
+# Subdomain prefixes that denote job portals or webmail (e.g. jobs.siemens.com, mail.ntu.edu.tw).
+_PRODUCTIVITY_DOMAIN_PREFIXES: frozenset[str] = frozenset({"jobs", "careers", "mail", "webmail"})
 
 
 def _parse_category(raw: str) -> ActivityCategory | None:
@@ -161,4 +216,6 @@ class ActivityCategorizer:
             suffix = ".".join(parts[idx:])
             if suffix in self._domains:
                 return self._domains[suffix]
+        if len(parts) >= 3 and parts[0] in _PRODUCTIVITY_DOMAIN_PREFIXES:
+            return ActivityCategory.PRODUCTIVITY
         return ActivityCategory.OTHER

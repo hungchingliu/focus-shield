@@ -15,6 +15,8 @@ from focus_shield_airflow.sql import (
     CLICKHOUSE_CATEGORY_ROLLUP_SQL,
     CLICKHOUSE_DEVICE_ROLLUP_SQL,
     CLICKHOUSE_DISCOVER_DATES_SQL,
+    POSTGRES_CHECK_ALERTS_TABLE_SQL,
+    POSTGRES_PRUNE_STALE_ALERTS_SQL,
     POSTGRES_QUALITY_CHECK_SQL,
     POSTGRES_UPSERT_APP_SQL,
     POSTGRES_UPSERT_CATEGORY_SQL,
@@ -22,6 +24,7 @@ from focus_shield_airflow.sql import (
 )
 
 MAX_ROLLUP_DAYS = 365
+MAX_ALERT_RETENTION_DAYS = 3650
 
 
 class RollupQualityError(RuntimeError):
@@ -331,3 +334,44 @@ def verify_rollup_quality(
 
     log.info("rollup_quality_verified", metric_date=metric_date, **metrics)
     return metrics
+
+
+def prune_stale_alerts(
+    pg_conn: PostgresConnectionLike,
+    *,
+    retention_days: int = 7,
+    logger: structlog.stdlib.BoundLogger | None = None,
+) -> dict[str, int]:
+    """Delete PostgreSQL focus_alerts rows older than retention_days."""
+    if retention_days < 1 or retention_days > MAX_ALERT_RETENTION_DAYS:
+        raise ValueError(
+            f"retention_days must be between 1 and {MAX_ALERT_RETENTION_DAYS} "
+            f"(got {retention_days})"
+        )
+    log = logger or configure_logging()
+    try:
+        with pg_conn.cursor() as cur:
+            cur.execute(POSTGRES_CHECK_ALERTS_TABLE_SQL)
+            exists_row = cur.fetchone()
+            if not (exists_row and bool(exists_row[0])):
+                log.info(
+                    "alerts_table_missing_skip_prune",
+                    retention_days=retention_days,
+                )
+                return {"deleted_rows": 0, "retention_days": retention_days}
+
+            cur.execute(
+                POSTGRES_PRUNE_STALE_ALERTS_SQL,
+                {"retention_days": retention_days},
+            )
+            deleted_row = cur.fetchone()
+            deleted_rows = int(deleted_row[0]) if deleted_row else 0
+        pg_conn.commit()
+    except Exception:
+        pg_conn.rollback()
+        log.exception("stale_alerts_prune_failed", retention_days=retention_days)
+        raise
+
+    result = {"deleted_rows": deleted_rows, "retention_days": retention_days}
+    log.info("stale_alerts_pruned", **result)
+    return result

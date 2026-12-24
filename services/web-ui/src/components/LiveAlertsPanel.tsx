@@ -1,5 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Bell, CheckCheck, Info, Radio, RotateCcw, ShieldAlert, X } from "lucide-react";
+import {
+  AlertTriangle,
+  Bell,
+  CheckCheck,
+  ChevronDown,
+  ChevronUp,
+  Info,
+  Radio,
+  RotateCcw,
+  ShieldAlert,
+  X,
+} from "lucide-react";
 import { getAlertStreamUrl, getAlerts } from "../api/client";
 import type { AlertSeverity, FocusAlertEvent } from "../types/api";
 import { formatTaipeiTime } from "../utils/format";
@@ -68,6 +79,7 @@ function formatAlertTime(iso: string): string {
 export function LiveAlertsPanel({ deviceId }: LiveAlertsPanelProps) {
   const [alerts, setAlerts] = useState<FocusAlertEvent[]>([]);
   const [windowFilter, setWindowFilter] = useState<AlertWindow>("24h");
+  const [isExpanded, setIsExpanded] = useState(false);
   const [dismissedIds, setDismissedIds] = useState<string[]>(() => loadDismissedIds());
   const [streamStatus, setStreamStatus] = useState<"connecting" | "live" | "reconnecting">(
     "connecting",
@@ -156,6 +168,9 @@ export function LiveAlertsPanel({ deviceId }: LiveAlertsPanelProps) {
     saveDismissedIds([]);
   };
 
+  const displayedAlerts = isExpanded ? visibleAlerts : visibleAlerts.slice(0, 1);
+  const remainingCount = Math.max(0, visibleAlerts.length - 1);
+
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
@@ -170,45 +185,68 @@ export function LiveAlertsPanel({ deviceId }: LiveAlertsPanelProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px]">
-            {(["24h", "7d", "all"] as const).map((opt) => (
-              <button
-                key={opt}
-                type="button"
-                onClick={() => setWindowFilter(opt)}
-                className={`rounded-md px-2 py-0.5 font-medium transition ${
-                  windowFilter === opt
-                    ? "bg-white text-indigo-700 shadow-sm"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
-              >
-                {opt === "all" ? "All" : opt}
-              </button>
-            ))}
-          </div>
+          {isExpanded && (
+            <>
+              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px]">
+                {(["24h", "7d", "all"] as const).map((opt) => (
+                  <button
+                    key={opt}
+                    type="button"
+                    onClick={() => setWindowFilter(opt)}
+                    className={`rounded-md px-2 py-0.5 font-medium transition ${
+                      windowFilter === opt
+                        ? "bg-white text-indigo-700 shadow-sm"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    {opt === "all" ? "All" : opt}
+                  </button>
+                ))}
+              </div>
 
-          {visibleAlerts.length > 0 && (
-            <button
-              type="button"
-              onClick={handleClearVisible}
-              title="Dismiss visible alerts in this browser (read-only App Plane)"
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900"
-            >
-              <CheckCheck className="h-3 w-3" />
-              Clear
-            </button>
+              {visibleAlerts.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleClearVisible}
+                  title="Dismiss visible alerts in this browser (read-only App Plane)"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                >
+                  <CheckCheck className="h-3 w-3" />
+                  Clear
+                </button>
+              )}
+
+              {hiddenInWindowCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleRestoreDismissed}
+                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 hover:bg-indigo-100"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  Show {hiddenInWindowCount} dismissed
+                </button>
+              )}
+            </>
           )}
 
-          {hiddenInWindowCount > 0 && (
-            <button
-              type="button"
-              onClick={handleRestoreDismissed}
-              className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 hover:bg-indigo-100"
-            >
-              <RotateCcw className="h-3 w-3" />
-              Show {hiddenInWindowCount} dismissed
-            </button>
-          )}
+          <button
+            type="button"
+            aria-expanded={isExpanded}
+            onClick={() => setIsExpanded((prev) => !prev)}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900"
+          >
+            {isExpanded ? (
+              <>
+                <ChevronUp className="h-3.5 w-3.5" />
+                Collapse
+              </>
+            ) : (
+              <>
+                <ChevronDown className="h-3.5 w-3.5" />
+                {remainingCount > 0 ? `Show ${remainingCount} more` : "History"}
+              </>
+            )}
+          </button>
 
           <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-medium text-slate-700">
             <Radio
@@ -229,7 +267,7 @@ export function LiveAlertsPanel({ deviceId }: LiveAlertsPanelProps) {
         </div>
       </div>
 
-      {visibleAlerts.length === 0 ? (
+      {displayedAlerts.length === 0 ? (
         <p className="pt-3 text-xs text-slate-500">
           No active alerts in the selected window ({windowFilter === "all" ? "all history" : `last ${windowFilter}`}).
           Streamed events evaluated by Redpanda &amp;{" "}
@@ -238,7 +276,7 @@ export function LiveAlertsPanel({ deviceId }: LiveAlertsPanelProps) {
         </p>
       ) : (
         <ul className="mt-3 space-y-2">
-          {visibleAlerts.map((alert) => {
+          {displayedAlerts.map((alert) => {
             const style = SEVERITY_STYLES[alert.severity] ?? SEVERITY_STYLES.info;
             const Icon = style.icon;
             return (

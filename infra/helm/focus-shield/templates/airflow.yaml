@@ -117,6 +117,8 @@ spec:
                 secretKeyRef:
                   name: focus-shield-credentials
                   key: POSTGRES_DB
+            - name: ALERT_RETENTION_DAYS
+              value: {{ .Values.airflow.alertRetentionDays | default 7 | quote }}
           readinessProbe:
             httpGet:
               path: /health

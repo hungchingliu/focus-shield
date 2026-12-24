@@ -18,6 +18,7 @@ from focus_shield.contracts import (
     DeviceItem,
     FocusAlertEvent,
 )
+from focus_shield_api.insights import AlertSummaryRow
 
 
 class AnalyticsRepository(Protocol):
@@ -52,6 +53,14 @@ class AnalyticsRepository(Protocol):
         severity: str | None = None,
         limit: int = 50,
     ) -> tuple[list[FocusAlertEvent], int]: ...
+    async def get_alert_summary_rows(
+        self,
+        *,
+        start_date: date,
+        end_date: date,
+        device_id: str | None = None,
+        alert_timezone: str = "Asia/Taipei",
+    ) -> list[AlertSummaryRow]: ...
 
 
 _LIST_DEVICES_SQL = text("""
@@ -387,3 +396,113 @@ class PostgresAnalyticsRepository:
                 )
             )
         return items, total
+
+    async def get_alert_summary_rows(
+        self,
+        *,
+        start_date: date,
+        end_date: date,
+        device_id: str | None = None,
+        alert_timezone: str = "Asia/Taipei",
+    ) -> list[AlertSummaryRow]:
+        """Return merged daily alert summaries (Gold daily_alert_summary + live focus_alerts)."""
+        params: dict[str, Any] = {
+            "start_date": start_date,
+            "end_date": end_date,
+            "device_id": device_id,
+            "alert_timezone": alert_timezone,
+        }
+        gold_sql = text("""
+            SELECT
+                metric_date,
+                device_id,
+                device_name,
+                rule_id,
+                severity,
+                alert_count,
+                avg_observed_value,
+                max_observed_value,
+                peak_hour_local,
+                top_app
+            FROM daily_alert_summary
+            WHERE metric_date BETWEEN :start_date AND :end_date
+              AND (CAST(:device_id AS TEXT) IS NULL OR device_id = CAST(:device_id AS TEXT))
+            ORDER BY metric_date ASC
+        """)
+        live_sql = text("""
+            WITH scoped AS (
+                SELECT
+                    (triggered_at AT TIME ZONE :alert_timezone)::date AS metric_date,
+                    device_id,
+                    device_name,
+                    rule_id,
+                    severity,
+                    observed_value,
+                    EXTRACT(HOUR FROM triggered_at AT TIME ZONE :alert_timezone)::smallint
+                        AS local_hour,
+                    COALESCE(
+                        NULLIF(metadata_json->>'last_app', ''),
+                        NULLIF(metadata_json->>'app_name', ''),
+                        ''
+                    ) AS app_hint
+                FROM focus_alerts
+                WHERE (triggered_at AT TIME ZONE :alert_timezone)::date
+                      BETWEEN :start_date AND :end_date
+                  AND (CAST(:device_id AS TEXT) IS NULL OR device_id = CAST(:device_id AS TEXT))
+            )
+            SELECT
+                metric_date,
+                device_id,
+                MAX(device_name) AS device_name,
+                rule_id,
+                severity,
+                COUNT(*)::integer AS alert_count,
+                AVG(observed_value)::double precision AS avg_observed_value,
+                MAX(observed_value)::double precision AS max_observed_value,
+                MODE() WITHIN GROUP (ORDER BY local_hour)::smallint AS peak_hour_local,
+                COALESCE(MODE() WITHIN GROUP (ORDER BY NULLIF(app_hint, '')), '') AS top_app
+            FROM scoped
+            GROUP BY metric_date, device_id, rule_id, severity
+            ORDER BY metric_date ASC
+        """)
+
+        def _to_rows(raw_rows: Any) -> list[AlertSummaryRow]:
+            return [
+                AlertSummaryRow(
+                    metric_date=r["metric_date"],
+                    device_id=str(r["device_id"]),
+                    device_name=str(r["device_name"]),
+                    rule_id=str(r["rule_id"]),
+                    severity=str(r["severity"]),
+                    alert_count=int(r["alert_count"]),
+                    avg_observed_value=float(r["avg_observed_value"]),
+                    max_observed_value=float(r["max_observed_value"]),
+                    peak_hour_local=int(r["peak_hour_local"]),
+                    top_app=str(r["top_app"] or ""),
+                )
+                for r in raw_rows
+            ]
+
+        gold_rows: list[AlertSummaryRow] = []
+        live_rows: list[AlertSummaryRow] = []
+
+        try:
+            async with self._engine.connect() as conn:
+                gold_res = await conn.execute(gold_sql, params)
+                gold_rows = _to_rows(gold_res.mappings().all())
+        except ProgrammingError:
+            gold_rows = []
+
+        try:
+            async with self._engine.connect() as conn:
+                live_res = await conn.execute(live_sql, params)
+                live_rows = _to_rows(live_res.mappings().all())
+        except ProgrammingError:
+            live_rows = []
+
+        # Live focus_alerts supersedes rolled-up dates within the 7-day retention window,
+        # while daily_alert_summary preserves older history beyond 7 days.
+        live_dates = {r.metric_date for r in live_rows}
+        merged = [r for r in gold_rows if r.metric_date not in live_dates] + live_rows
+        merged.sort(key=lambda r: (r.metric_date, r.device_id, r.rule_id, r.severity))
+        return merged

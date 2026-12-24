@@ -13,11 +13,13 @@ from prometheus_client import CONTENT_TYPE_LATEST
 
 from focus_shield.contracts import (
     AlertListResponse,
+    AlertTrendsResponse,
     AppBreakdownResponse,
     CategoryBreakdownResponse,
     DailyTrendsResponse,
     DeviceListResponse,
     ErrorEnvelope,
+    FocusInsightsResponse,
     HealthResponse,
     RawEventDrilldownResponse,
     ReadinessResponse,
@@ -474,6 +476,68 @@ def create_app(
             rule_id=rule_id,
             severity=severity,
             limit=limit,
+        )
+
+    @app.get(
+        "/v1/alerts/trends",
+        response_model=AlertTrendsResponse,
+        tags=["Live Alerts (Hot Path)"],
+        summary="Daily alert trends & per-rule breakdown",
+        description=(
+            "Combines long-term Gold `daily_alert_summary` rows with live `focus_alerts` "
+            "to serve zero-filled multi-series daily alert trends and period deltas."
+        ),
+        responses=ERROR_RESPONSES,
+    )
+    async def get_alert_trends(
+        from_date: Annotated[
+            date,
+            Query(alias="from", description="Inclusive start date (YYYY-MM-DD)."),
+        ],
+        to_date: Annotated[
+            date,
+            Query(alias="to", description="Inclusive end date (YYYY-MM-DD)."),
+        ],
+        device_id: Annotated[
+            str | None,
+            Query(description="Optional device filter."),
+        ] = None,
+    ) -> AlertTrendsResponse:
+        return await active_service.get_alert_trends(
+            start_date=from_date,
+            end_date=to_date,
+            device_id=device_id,
+        )
+
+    @app.get(
+        "/v1/insights/summary",
+        response_model=FocusInsightsResponse,
+        tags=["Analytics (PostgreSQL)"],
+        summary="Focus Health Score & mitigation playbook",
+        description=(
+            "Computes a transparent Focus Health Score (0-100) and evidence-backed "
+            "mitigation steps from daily screen time rollups and behavioral alert patterns."
+        ),
+        responses=ERROR_RESPONSES,
+    )
+    async def get_focus_insights(
+        from_date: Annotated[
+            date,
+            Query(alias="from", description="Inclusive start date (YYYY-MM-DD)."),
+        ],
+        to_date: Annotated[
+            date,
+            Query(alias="to", description="Inclusive end date (YYYY-MM-DD)."),
+        ],
+        device_id: Annotated[
+            str | None,
+            Query(description="Optional device filter."),
+        ] = None,
+    ) -> FocusInsightsResponse:
+        return await active_service.get_focus_insights(
+            start_date=from_date,
+            end_date=to_date,
+            device_id=device_id,
         )
 
     @app.get(

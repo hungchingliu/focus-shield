@@ -12,6 +12,7 @@ from focus_shield_airflow.rollup import (
     extract_clickhouse_rollups,
     prune_stale_alerts,
     resolve_target_dates,
+    rollup_alerts_for_dates,
     rollup_dates_to_postgres,
     upsert_postgres_summaries,
     verify_rollup_quality,
@@ -411,3 +412,27 @@ def test_prune_stale_alerts_deletes_old_rows_and_handles_missing_table() -> None
     # Validation guard
     with pytest.raises(ValueError, match="retention_days"):
         prune_stale_alerts(conn, retention_days=0)
+
+
+def test_rollup_alerts_for_dates_preserves_pruned_dates_and_rolls_up_active_dates() -> None:
+    # Date 1 has 0 raw rows (already pruned) -> must NOT delete Gold summary;
+    # Date 2 has 4 raw rows -> deletes & writes 2 summary rows.
+    cursor = FakePostgresCursor(fetchone_results=[(True,), (0,), (4,), (2,)])
+    conn = FakePostgresConnection(cursor)
+
+    res = rollup_alerts_for_dates(
+        ["2026-12-10", "2026-12-23"],
+        conn,
+        alert_timezone="Asia/Taipei",
+    )
+    assert res == {"2026-12-10": 0, "2026-12-23": 2}
+    assert conn.committed is True
+    delete_calls = [
+        params for sql, params in cursor.executed if "DELETE FROM daily_alert_summary" in sql
+    ]
+    assert delete_calls == [{"metric_date": "2026-12-23"}]
+
+    # Graceful skip when focus_alerts table does not exist yet
+    missing_cursor = FakePostgresCursor(fetchone_results=[(False,)])
+    missing_conn = FakePostgresConnection(missing_cursor)
+    assert rollup_alerts_for_dates(["2026-12-23"], missing_conn) == {"2026-12-23": 0}

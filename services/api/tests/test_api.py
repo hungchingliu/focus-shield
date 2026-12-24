@@ -19,6 +19,7 @@ from focus_shield.contracts import (
 )
 from focus_shield_api.app import create_app
 from focus_shield_api.config import ApiMode, ApiSettings
+from focus_shield_api.insights import AlertSummaryRow
 from focus_shield_api.metrics import ApiMetrics
 
 
@@ -132,6 +133,35 @@ class FakePostgresRepo:
         if severity is not None:
             items = [i for i in items if i.severity.value == severity]
         return items[:limit], len(items)
+
+    async def get_alert_summary_rows(
+        self,
+        *,
+        start_date: date,
+        end_date: date,
+        device_id: str | None = None,
+        alert_timezone: str = "Asia/Taipei",
+    ) -> list[AlertSummaryRow]:
+        rows = [
+            AlertSummaryRow(
+                metric_date=date(2026, 12, 14),
+                device_id="iphone-15-pro",
+                device_name="iPhone 15 Pro",
+                rule_id=AlertRuleId.DOOMSCROLLING_STREAK.value,
+                severity=AlertSeverity.WARNING.value,
+                alert_count=2,
+                avg_observed_value=1400.0,
+                max_observed_value=1560.0,
+                peak_hour_local=22,
+                top_app="Instagram",
+            )
+        ]
+        return [
+            r
+            for r in rows
+            if start_date <= r.metric_date <= end_date
+            and (device_id is None or r.device_id == device_id)
+        ]
 
 
 class FakeClickHouseRepo:

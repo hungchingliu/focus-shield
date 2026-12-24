@@ -64,3 +64,21 @@ CREATE INDEX IF NOT EXISTS idx_focus_alerts_triggered_at
 
 CREATE INDEX IF NOT EXISTS idx_focus_alerts_device_rule
     ON focus_alerts (device_id, rule_id, triggered_at DESC);
+
+CREATE TABLE IF NOT EXISTS daily_alert_summary (
+    metric_date         DATE NOT NULL,
+    device_id           TEXT NOT NULL,
+    device_name         TEXT NOT NULL,
+    rule_id             TEXT NOT NULL,
+    severity            TEXT NOT NULL,
+    alert_count         INTEGER NOT NULL CHECK (alert_count >= 0),
+    avg_observed_value  DOUBLE PRECISION NOT NULL CHECK (avg_observed_value >= 0),
+    max_observed_value  DOUBLE PRECISION NOT NULL CHECK (max_observed_value >= 0),
+    peak_hour_local     SMALLINT NOT NULL CHECK (peak_hour_local BETWEEN 0 AND 23),
+    top_app             TEXT NOT NULL DEFAULT '',
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (metric_date, device_id, rule_id, severity)
+);
+
+CREATE INDEX IF NOT EXISTS idx_daily_alert_summary_date_rule
+    ON daily_alert_summary (metric_date, rule_id);

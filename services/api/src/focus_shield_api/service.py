@@ -1,19 +1,22 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 from fastapi import status
 
 from focus_shield.contracts import (
     AlertListResponse,
+    AlertTrendsResponse,
     AppBreakdownResponse,
     CategoryBreakdownResponse,
     DailyTrendsResponse,
     DeviceListResponse,
+    FocusInsightsResponse,
     RawEventDrilldownResponse,
     ReadinessResponse,
 )
 from focus_shield_api.errors import ApiError
+from focus_shield_api.insights import build_alert_trends, build_focus_insights
 from focus_shield_api.repositories import AnalyticsRepository, DrilldownRepository
 
 MAX_RANGE_DAYS = 90
@@ -172,3 +175,78 @@ class AnalyticsService:
             limit=limit,
         )
         return AlertListResponse(items=items, total=total)
+
+    async def get_alert_trends(
+        self,
+        *,
+        start_date: date,
+        end_date: date,
+        device_id: str | None = None,
+    ) -> AlertTrendsResponse:
+        self._validate_date_range(start_date, end_date)
+        span_days = (end_date - start_date).days + 1
+        prev_end = start_date - timedelta(days=1)
+        prev_start = prev_end - timedelta(days=span_days - 1)
+
+        current_rows = await self._pg_repo.get_alert_summary_rows(
+            start_date=start_date,
+            end_date=end_date,
+            device_id=device_id,
+        )
+        prev_rows = await self._pg_repo.get_alert_summary_rows(
+            start_date=prev_start,
+            end_date=prev_end,
+            device_id=device_id,
+        )
+        return build_alert_trends(
+            start_date=start_date,
+            end_date=end_date,
+            device_id=device_id,
+            current_rows=current_rows,
+            prev_rows=prev_rows,
+        )
+
+    async def get_focus_insights(
+        self,
+        *,
+        start_date: date,
+        end_date: date,
+        device_id: str | None = None,
+    ) -> FocusInsightsResponse:
+        self._validate_date_range(start_date, end_date)
+        span_days = (end_date - start_date).days + 1
+        prev_end = start_date - timedelta(days=1)
+        prev_start = prev_end - timedelta(days=span_days - 1)
+
+        daily_trends = await self._pg_repo.get_daily_trends(
+            start_date, end_date, device_id=device_id
+        )
+        categories = await self._pg_repo.get_category_breakdown(
+            start_date, end_date, device_id=device_id
+        )
+        current_alert_rows = await self._pg_repo.get_alert_summary_rows(
+            start_date=start_date,
+            end_date=end_date,
+            device_id=device_id,
+        )
+        prev_alert_rows = await self._pg_repo.get_alert_summary_rows(
+            start_date=prev_start,
+            end_date=prev_end,
+            device_id=device_id,
+        )
+        alert_trends = build_alert_trends(
+            start_date=start_date,
+            end_date=end_date,
+            device_id=device_id,
+            current_rows=current_alert_rows,
+            prev_rows=prev_alert_rows,
+        )
+        return build_focus_insights(
+            start_date=start_date,
+            end_date=end_date,
+            device_id=device_id,
+            daily_trends=daily_trends,
+            categories=categories,
+            alert_trends=alert_trends,
+            alert_rows=current_alert_rows,
+        )

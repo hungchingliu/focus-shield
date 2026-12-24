@@ -1,10 +1,12 @@
 import type {
   AlertListResponse,
+  AlertTrendsResponse,
   AppBreakdownResponse,
   CategoryBreakdownResponse,
   DailyTrendsResponse,
   DeviceListResponse,
   ErrorEnvelope,
+  FocusInsightsResponse,
   RawEventDrilldownResponse,
   ReadinessResponse,
 } from "../types/api";
@@ -135,4 +137,28 @@ export function getAlerts(args?: {
 
 export function getAlertStreamUrl(): string {
   return `${API_BASE}/v1/stream/alerts`;
+}
+
+export function getAlertTrends(args: {
+  from: string;
+  to: string;
+  deviceId?: string;
+}): Promise<AlertTrendsResponse> {
+  return fetchJson<AlertTrendsResponse>("/v1/alerts/trends", {
+    from: args.from,
+    to: args.to,
+    device_id: args.deviceId,
+  });
+}
+
+export function getFocusInsights(args: {
+  from: string;
+  to: string;
+  deviceId?: string;
+}): Promise<FocusInsightsResponse> {
+  return fetchJson<FocusInsightsResponse>("/v1/insights/summary", {
+    from: args.from,
+    to: args.to,
+    device_id: args.deviceId,
+  });
 }

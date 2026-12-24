@@ -1,34 +1,44 @@
 import { useCallback, useEffect, useState } from "react";
-import { Shield } from "lucide-react";
+import { BarChart3, Shield, TrendingUp } from "lucide-react";
 import {
   ApiClientError,
+  getAlertTrends,
   getAppBreakdown,
   getCategoryBreakdown,
   getDailyTrends,
   getDevices,
+  getFocusInsights,
   getRawEvents,
   getReady,
 } from "./api/client";
+import { AlertTrendsChart } from "./components/AlertTrendsChart";
 import { AppBreakdownTable } from "./components/AppBreakdownTable";
 import { CategoryBarChart } from "./components/CategoryBarChart";
 import { DailyTrendChart } from "./components/DailyTrendChart";
 import { FilterBar, type RangePreset } from "./components/FilterBar";
+import { FocusInsightsHeader } from "./components/FocusInsightsHeader";
 import { KpiCards } from "./components/KpiCards";
 import { LiveAlertsPanel } from "./components/LiveAlertsPanel";
+import { MitigationPlaybook } from "./components/MitigationPlaybook";
 import { RawSessionDrawer } from "./components/RawSessionDrawer";
 import type {
+  AlertTrendsResponse,
   AppBreakdownItem,
   CategoryBreakdownItem,
   DailyTrendPoint,
   DeviceItem,
+  FocusInsightsResponse,
   RawEventDrilldownItem,
 } from "./types/api";
 import { shiftIsoDate, todayTaipeiIso } from "./utils/format";
+
+type DashboardTab = "overview" | "insights";
 
 export default function App() {
   const defaultTo = todayTaipeiIso();
   const defaultFrom = shiftIsoDate(defaultTo, -6);
 
+  const [activeTab, setActiveTab] = useState<DashboardTab>("overview");
   const [preset, setPreset] = useState<RangePreset>("7d");
   const [fromDate, setFromDate] = useState<string>(defaultFrom);
   const [toDate, setToDate] = useState<string>(defaultTo);
@@ -40,6 +50,8 @@ export default function App() {
   const [trends, setTrends] = useState<DailyTrendPoint[]>([]);
   const [categories, setCategories] = useState<CategoryBreakdownItem[]>([]);
   const [totalDurationSec, setTotalDurationSec] = useState<number>(0);
+  const [alertTrends, setAlertTrends] = useState<AlertTrendsResponse | null>(null);
+  const [focusInsights, setFocusInsights] = useState<FocusInsightsResponse | null>(null);
 
   const [selectedDate, setSelectedDate] = useState<string>(defaultTo);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
@@ -78,13 +90,18 @@ export default function App() {
     setLoadingRange(true);
     setErrorBanner(null);
     try {
-      const [trendsRes, catsRes] = await Promise.all([
-        getDailyTrends({ from: fromDate, to: toDate, deviceId: deviceId || undefined }),
-        getCategoryBreakdown({ from: fromDate, to: toDate, deviceId: deviceId || undefined }),
+      const rangeArgs = { from: fromDate, to: toDate, deviceId: deviceId || undefined };
+      const [trendsRes, catsRes, alertTrendsRes, insightsRes] = await Promise.all([
+        getDailyTrends(rangeArgs),
+        getCategoryBreakdown(rangeArgs),
+        getAlertTrends(rangeArgs),
+        getFocusInsights(rangeArgs),
       ]);
       setTrends(trendsRes.items);
       setCategories(catsRes.items);
       setTotalDurationSec(catsRes.total_duration_sec);
+      setAlertTrends(alertTrendsRes);
+      setFocusInsights(insightsRes);
 
       if (trendsRes.items.length > 0) {
         setSelectedDate((prev) => {
@@ -103,6 +120,8 @@ export default function App() {
       setTrends([]);
       setCategories([]);
       setTotalDurationSec(0);
+      setAlertTrends(null);
+      setFocusInsights(null);
     } finally {
       setLoadingRange(false);
     }
@@ -216,6 +235,49 @@ export default function App() {
       </header>
 
       <main className="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <nav
+            aria-label="Dashboard sections"
+            className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm"
+          >
+            <button
+              type="button"
+              onClick={() => setActiveTab("overview")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                activeTab === "overview"
+                  ? "bg-indigo-600 text-white shadow-sm"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <BarChart3 className="h-3.5 w-3.5" />
+              Overview
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("insights")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                activeTab === "insights"
+                  ? "bg-indigo-600 text-white shadow-sm"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <TrendingUp className="h-3.5 w-3.5" />
+              Alerts &amp; Insights
+              {alertTrends && alertTrends.total_alerts > 0 && (
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                    activeTab === "insights"
+                      ? "bg-indigo-500 text-white"
+                      : "bg-slate-100 text-slate-700"
+                  }`}
+                >
+                  {alertTrends.total_alerts}
+                </span>
+              )}
+            </button>
+          </nav>
+        </div>
+
         <FilterBar
           preset={preset}
           fromDate={fromDate}
@@ -242,38 +304,51 @@ export default function App() {
           </div>
         )}
 
-        <KpiCards
-          trends={trends}
-          categories={categories}
-          totalDurationSec={totalDurationSec}
-        />
+        {activeTab === "overview" ? (
+          <>
+            <KpiCards
+              trends={trends}
+              categories={categories}
+              totalDurationSec={totalDurationSec}
+            />
 
-        <LiveAlertsPanel deviceId={deviceId || undefined} />
+            <LiveAlertsPanel deviceId={deviceId || undefined} />
 
-        <section className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-          <DailyTrendChart
-            items={trends}
-            selectedDate={selectedDate}
-            onSelectDate={setSelectedDate}
-          />
-          <CategoryBarChart
-            items={categories}
-            selectedCategory={selectedCategory}
-            onToggleCategory={(cat) =>
-              setSelectedCategory((prev) => (prev === cat ? null : cat))
-            }
-          />
-        </section>
+            <section className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+              <DailyTrendChart
+                items={trends}
+                selectedDate={selectedDate}
+                onSelectDate={setSelectedDate}
+              />
+              <CategoryBarChart
+                items={categories}
+                selectedCategory={selectedCategory}
+                onToggleCategory={(cat) =>
+                  setSelectedCategory((prev) => (prev === cat ? null : cat))
+                }
+              />
+            </section>
 
-        <AppBreakdownTable
-          metricDate={selectedDate}
-          selectedCategory={selectedCategory}
-          items={apps}
-          total={appsTotal}
-          loading={loadingApps}
-          onClearCategory={() => setSelectedCategory(null)}
-          onSelectApp={setSelectedApp}
-        />
+            <AppBreakdownTable
+              metricDate={selectedDate}
+              selectedCategory={selectedCategory}
+              items={apps}
+              total={appsTotal}
+              loading={loadingApps}
+              onClearCategory={() => setSelectedCategory(null)}
+              onSelectApp={setSelectedApp}
+            />
+          </>
+        ) : (
+          <>
+            <FocusInsightsHeader trends={alertTrends} insights={focusInsights} />
+            <AlertTrendsChart trends={alertTrends} loading={loadingRange} />
+            <MitigationPlaybook
+              recommendations={focusInsights?.recommendations ?? []}
+              loading={loadingRange}
+            />
+          </>
+        )}
       </main>
 
       <RawSessionDrawer

@@ -15,6 +15,7 @@ from focus_shield_airflow.rollup import (
     build_postgres_connection,
     prune_stale_alerts,
     resolve_target_dates,
+    rollup_alerts_for_dates,
     rollup_dates_to_postgres,
     verify_rollup_quality_for_dates,
 )
@@ -128,8 +129,26 @@ def daily_screentime_rollup() -> None:
         finally:
             pg_conn.close()
 
+    @task(task_id="rollup_alerts_to_postgres")
+    def rollup_alerts_task(
+        rolled_dates: list[str],
+        _verified: dict[str, dict[str, int]],
+    ) -> dict[str, int]:
+        settings = RollupSettings()
+        logger = configure_logging(settings.service_name)
+        pg_conn = build_postgres_connection(settings)
+        try:
+            return rollup_alerts_for_dates(
+                rolled_dates,
+                pg_conn,
+                alert_timezone=settings.alert_timezone,
+                logger=logger,
+            )
+        finally:
+            pg_conn.close()
+
     @task(task_id="prune_stale_alerts")
-    def prune_alerts_task(_verified: dict[str, dict[str, int]]) -> dict[str, int]:
+    def prune_alerts_task(_alert_rollup: dict[str, int]) -> dict[str, int]:
         settings = RollupSettings()
         logger = configure_logging(settings.service_name)
         conf, _ = _merge_run_conf()
@@ -148,7 +167,8 @@ def daily_screentime_rollup() -> None:
     dates = resolve_dates_task()
     rolled = rollup_task(dates)
     verified = verify_task(rolled)
-    prune_alerts_task(verified)
+    alert_rollup = rollup_alerts_task(rolled, verified)
+    prune_alerts_task(alert_rollup)
 
 
 daily_screentime_rollup()

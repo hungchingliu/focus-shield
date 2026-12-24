@@ -16,6 +16,9 @@ from focus_shield_airflow.sql import (
     CLICKHOUSE_DEVICE_ROLLUP_SQL,
     CLICKHOUSE_DISCOVER_DATES_SQL,
     POSTGRES_CHECK_ALERTS_TABLE_SQL,
+    POSTGRES_DELETE_APP_DATE_SQL,
+    POSTGRES_DELETE_CATEGORY_DATE_SQL,
+    POSTGRES_DELETE_DEVICE_DATE_SQL,
     POSTGRES_PRUNE_STALE_ALERTS_SQL,
     POSTGRES_QUALITY_CHECK_SQL,
     POSTGRES_UPSERT_APP_SQL,
@@ -263,7 +266,7 @@ def upsert_postgres_summaries(
     pg_conn: PostgresConnectionLike,
     logger: structlog.stdlib.BoundLogger | None = None,
 ) -> dict[str, int]:
-    """Idempotently upsert all three summary tables in a single PostgreSQL transaction."""
+    """Atomically overwrite (delete-write) all three summary tables for metric_date."""
     log = logger or configure_logging()
     metric_date = str(payload["metric_date"])
     device_rows: list[dict[str, Any]] = list(payload.get("device_rows", []))
@@ -272,6 +275,10 @@ def upsert_postgres_summaries(
 
     try:
         with pg_conn.cursor() as cur:
+            params = {"metric_date": metric_date}
+            cur.execute(POSTGRES_DELETE_DEVICE_DATE_SQL, params)
+            cur.execute(POSTGRES_DELETE_CATEGORY_DATE_SQL, params)
+            cur.execute(POSTGRES_DELETE_APP_DATE_SQL, params)
             if device_rows:
                 cur.executemany(POSTGRES_UPSERT_DEVICE_SQL, device_rows)
             if category_rows:

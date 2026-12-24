@@ -198,6 +198,9 @@ def test_upsert_postgres_summaries_commits_in_single_transaction() -> None:
     assert counts == {"device_rows": 1, "category_rows": 1, "app_rows": 1}
     assert conn.committed is True
     assert conn.rolled_back is False
+    assert len(cursor.executed) == 3
+    assert all("DELETE FROM daily_" in sql for sql, _ in cursor.executed)
+    assert all(params == {"metric_date": "2026-12-14"} for _, params in cursor.executed)
     assert len(cursor.executed_many) == 3
     assert all("ON CONFLICT" in sql for sql, _ in cursor.executed_many)
 

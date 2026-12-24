@@ -106,6 +106,21 @@ GROUP BY event_date, device_id, source, app_name
 ORDER BY device_id ASC, total_duration_sec DESC, app_name ASC
 """
 
+POSTGRES_DELETE_DEVICE_DATE_SQL = """
+DELETE FROM daily_device_summary
+WHERE metric_date = %(metric_date)s
+"""
+
+POSTGRES_DELETE_CATEGORY_DATE_SQL = """
+DELETE FROM daily_category_summary
+WHERE metric_date = %(metric_date)s
+"""
+
+POSTGRES_DELETE_APP_DATE_SQL = """
+DELETE FROM daily_app_summary
+WHERE metric_date = %(metric_date)s
+"""
+
 POSTGRES_UPSERT_DEVICE_SQL = """
 INSERT INTO daily_device_summary (
     metric_date,

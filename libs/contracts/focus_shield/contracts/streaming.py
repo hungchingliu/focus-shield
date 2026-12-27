@@ -16,12 +16,40 @@ class AlertSeverity(StrEnum):
     CRITICAL = "critical"
 
 
+class AlertDomain(StrEnum):
+    """High-level behavioral dimension for grouping alerts and mitigations."""
+
+    ATTENTION = "attention"
+    FOCUS_HYGIENE = "focus_hygiene"
+    RECOVERY = "recovery"
+
+
 class AlertRuleId(StrEnum):
     """Identifiers for built-in Hot Path sliding-window detection rules."""
 
     DOOMSCROLLING_STREAK = "doomscrolling_streak"
     PING_BURST = "ping_burst"
     LATE_NIGHT_GUARD = "late_night_guard"
+    DAILY_DISTRACTION_BUDGET = "daily_distraction_budget"
+    MARATHON_SCREEN_FATIGUE = "marathon_screen_fatigue"
+
+
+ALERT_RULE_DOMAINS: dict[AlertRuleId, AlertDomain] = {
+    AlertRuleId.DOOMSCROLLING_STREAK: AlertDomain.ATTENTION,
+    AlertRuleId.DAILY_DISTRACTION_BUDGET: AlertDomain.ATTENTION,
+    AlertRuleId.PING_BURST: AlertDomain.FOCUS_HYGIENE,
+    AlertRuleId.LATE_NIGHT_GUARD: AlertDomain.RECOVERY,
+    AlertRuleId.MARATHON_SCREEN_FATIGUE: AlertDomain.RECOVERY,
+}
+
+
+def get_alert_domain(rule_id: AlertRuleId | str) -> AlertDomain:
+    """Resolve any known AlertRuleId (or string) to its behavioral AlertDomain."""
+    try:
+        enum_val = rule_id if isinstance(rule_id, AlertRuleId) else AlertRuleId(rule_id)
+        return ALERT_RULE_DOMAINS.get(enum_val, AlertDomain.ATTENTION)
+    except ValueError:
+        return AlertDomain.ATTENTION
 
 
 def build_deterministic_alert_id(

@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from enum import StrEnum
 from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from focus_shield.contracts.streaming import AlertDomain
 
 
 class ErrorDetail(BaseModel):
@@ -173,3 +176,105 @@ class RawEventDrilldownResponse(BaseModel):
     limit: int = Field(ge=1, le=200, examples=[50])
     offset: int = Field(ge=0, examples=[0])
     items: list[RawEventDrilldownItem] = Field(default_factory=list)
+
+
+class AlertTrendPoint(BaseModel):
+    """Single local-date bucket for the multi-series Alert Trends line chart."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    metric_date: date = Field(examples=[date(2026, 12, 23)])
+    total_alerts: int = Field(ge=0, default=0)
+    doomscrolling_count: int = Field(ge=0, default=0)
+    ping_burst_count: int = Field(ge=0, default=0)
+    late_night_count: int = Field(ge=0, default=0)
+    daily_budget_count: int = Field(ge=0, default=0)
+    marathon_fatigue_count: int = Field(ge=0, default=0)
+    critical_count: int = Field(ge=0, default=0)
+    warning_count: int = Field(ge=0, default=0)
+    info_count: int = Field(ge=0, default=0)
+
+
+class AlertRuleSummary(BaseModel):
+    """Aggregated alert metrics for a single rule over the selected date range."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rule_id: str = Field(examples=["doomscrolling_streak"])
+    domain: AlertDomain = Field(examples=[AlertDomain.ATTENTION])
+    label: str = Field(examples=["Doomscrolling Streak"])
+    count: int = Field(ge=0, examples=[6])
+    share_pct: float = Field(ge=0.0, le=100.0, examples=[35.3])
+    critical_count: int = Field(ge=0, default=0)
+    warning_count: int = Field(ge=0, default=0)
+    info_count: int = Field(ge=0, default=0)
+    peak_hour_local: int | None = Field(default=None, ge=0, le=23)
+    top_app: str = Field(default="")
+    top_device: str = Field(default="")
+
+
+class AlertTrendsResponse(BaseModel):
+    """Response payload for GET /v1/alerts/trends."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    start_date: date
+    end_date: date
+    device_id: str | None = Field(default=None)
+    total_alerts: int = Field(ge=0)
+    prev_period_alerts: int = Field(ge=0)
+    delta_pct: float | None = Field(default=None)
+    peak_hour_local: int | None = Field(default=None, ge=0, le=23)
+    items: list[AlertTrendPoint] = Field(default_factory=list)
+    by_rule: list[AlertRuleSummary] = Field(default_factory=list)
+
+
+class MitigationPriority(StrEnum):
+    """Priority tier for actionable focus mitigation recommendations."""
+
+    HIGH = "high"
+    MEDIUM = "medium"
+    POSITIVE = "positive"
+
+
+class MitigationRecommendation(BaseModel):
+    """Evidence-backed mitigation playbook card for GET /v1/insights/summary."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1)
+    priority: MitigationPriority
+    domain: AlertDomain
+    rule_id: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    evidence: str = Field(min_length=1)
+    next_steps: list[str] = Field(default_factory=list)
+    target_metric: str = Field(min_length=1)
+    affected_apps: list[str] = Field(default_factory=list)
+    peak_window_local: str | None = Field(default=None)
+
+
+class FocusScoreBreakdown(BaseModel):
+    """Transparent Focus Health Score breakdown (0-100)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    score: int = Field(ge=0, le=100)
+    grade: str = Field(min_length=1, max_length=4)
+    productive_share_pct: float = Field(ge=0.0, le=100.0)
+    distraction_share_pct: float = Field(ge=0.0, le=100.0)
+    alert_penalty: int = Field(ge=0)
+    late_night_alerts: int = Field(ge=0)
+    active_days: int = Field(ge=0)
+
+
+class FocusInsightsResponse(BaseModel):
+    """Response payload for GET /v1/insights/summary."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    start_date: date
+    end_date: date
+    device_id: str | None = Field(default=None)
+    health: FocusScoreBreakdown
+    recommendations: list[MitigationRecommendation] = Field(default_factory=list)

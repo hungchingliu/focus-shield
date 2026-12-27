@@ -23,3 +23,4 @@ class RollupSettings(BaseSettings):
     postgres_db: str = "focus_shield"
 
     alert_retention_days: int = 7
+    alert_timezone: str = "Asia/Taipei"

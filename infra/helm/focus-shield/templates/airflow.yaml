@@ -119,6 +119,8 @@ spec:
                   key: POSTGRES_DB
             - name: ALERT_RETENTION_DAYS
               value: {{ .Values.airflow.alertRetentionDays | default 7 | quote }}
+            - name: ALERT_TIMEZONE
+              value: {{ .Values.airflow.alertTimezone | default "Asia/Taipei" | quote }}
           readinessProbe:
             httpGet:
               path: /health

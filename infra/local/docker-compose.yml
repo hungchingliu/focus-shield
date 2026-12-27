@@ -114,6 +114,7 @@ services:
       POSTGRES_PASSWORD: focus_shield
       POSTGRES_DB: focus_shield
       ALERT_RETENTION_DAYS: "7"
+      ALERT_TIMEZONE: Asia/Taipei
     volumes:
       - ../../services/airflow/dags:/opt/airflow/dags:ro
     depends_on:

@@ -16,11 +16,15 @@ from focus_shield_airflow.sql import (
     CLICKHOUSE_DEVICE_ROLLUP_SQL,
     CLICKHOUSE_DISCOVER_DATES_SQL,
     POSTGRES_CHECK_ALERTS_TABLE_SQL,
+    POSTGRES_COUNT_RAW_ALERTS_FOR_DATE_SQL,
+    POSTGRES_DELETE_ALERT_SUMMARY_DATE_SQL,
     POSTGRES_DELETE_APP_DATE_SQL,
     POSTGRES_DELETE_CATEGORY_DATE_SQL,
     POSTGRES_DELETE_DEVICE_DATE_SQL,
+    POSTGRES_ENSURE_DAILY_ALERT_SUMMARY_SQL,
     POSTGRES_PRUNE_STALE_ALERTS_SQL,
     POSTGRES_QUALITY_CHECK_SQL,
+    POSTGRES_ROLLUP_ALERTS_DATE_SQL,
     POSTGRES_UPSERT_APP_SQL,
     POSTGRES_UPSERT_CATEGORY_SQL,
     POSTGRES_UPSERT_DEVICE_SQL,
@@ -382,3 +386,58 @@ def prune_stale_alerts(
     result = {"deleted_rows": deleted_rows, "retention_days": retention_days}
     log.info("stale_alerts_pruned", **result)
     return result
+
+
+def rollup_alerts_for_dates(
+    metric_dates: Sequence[str],
+    pg_conn: PostgresConnectionLike,
+    *,
+    alert_timezone: str = "Asia/Taipei",
+    logger: structlog.stdlib.BoundLogger | None = None,
+) -> dict[str, int]:
+    """Roll up raw focus_alerts into daily_alert_summary before retention pruning.
+
+    Only overwrites dates that have live rows in `focus_alerts` so backfills spanning
+    beyond the 7-day raw retention window never erase preserved Gold summaries.
+    """
+    log = logger or configure_logging()
+    results: dict[str, int] = {}
+    try:
+        with pg_conn.cursor() as cur:
+            cur.execute(POSTGRES_CHECK_ALERTS_TABLE_SQL)
+            exists_row = cur.fetchone()
+            if not (exists_row and bool(exists_row[0])):
+                log.info("alerts_table_missing_skip_rollup", dates_count=len(metric_dates))
+                return {d: 0 for d in metric_dates}
+
+            cur.execute(POSTGRES_ENSURE_DAILY_ALERT_SUMMARY_SQL)
+
+            for metric_date in metric_dates:
+                params = {"metric_date": metric_date, "alert_timezone": alert_timezone}
+                cur.execute(POSTGRES_COUNT_RAW_ALERTS_FOR_DATE_SQL, params)
+                cnt_row = cur.fetchone()
+                raw_count = int(cnt_row[0]) if cnt_row else 0
+                if raw_count == 0:
+                    results[metric_date] = 0
+                    continue
+
+                cur.execute(
+                    POSTGRES_DELETE_ALERT_SUMMARY_DATE_SQL,
+                    {"metric_date": metric_date},
+                )
+                cur.execute(POSTGRES_ROLLUP_ALERTS_DATE_SQL, params)
+                ins_row = cur.fetchone()
+                results[metric_date] = int(ins_row[0]) if ins_row else 0
+        pg_conn.commit()
+    except Exception:
+        pg_conn.rollback()
+        log.exception("alert_summary_rollup_failed", dates_count=len(metric_dates))
+        raise
+
+    log.info(
+        "alert_summary_rollup_completed",
+        dates_count=len(metric_dates),
+        summary_rows_written=sum(results.values()),
+        alert_timezone=alert_timezone,
+    )
+    return results

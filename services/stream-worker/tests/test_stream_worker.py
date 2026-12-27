@@ -51,6 +51,8 @@ def test_doomscrolling_streak_and_cooldown_deduplication() -> None:
             doomscrolling_critical_sec=2400,
             cooldown_sec=900,
             ping_burst_threshold=50,
+            daily_budget_warning_sec=99999,
+            marathon_warning_sec=99999,
         )
     )
     base = datetime(2026, 12, 18, 14, 0, 0, tzinfo=UTC)
@@ -89,16 +91,35 @@ def test_doomscrolling_streak_and_cooldown_deduplication() -> None:
     assert late_alerts[0].severity == AlertSeverity.CRITICAL
 
 
-def test_ping_burst_fires_on_rapid_events() -> None:
+def test_ping_burst_fires_on_interruptions_and_ignores_productive_tab_hops() -> None:
     engine = SlidingWindowAlertEngine(
-        AlertEngineConfig(ping_burst_window_sec=300, ping_burst_threshold=5, cooldown_sec=900)
+        AlertEngineConfig(
+            ping_burst_window_sec=600,
+            ping_burst_threshold=5,
+            cooldown_sec=900,
+            marathon_warning_sec=99999,
+        )
     )
-    base = datetime(2026, 12, 18, 15, 0, 0, tzinfo=UTC)
+    base = datetime(2026, 12, 18, 8, 0, 0, tzinfo=UTC)
 
+    # Pure Productivity -> Productivity switching (e.g. GitHub <-> AWS <-> IDE) must NOT alert
+    prod_fired = []
+    for idx in range(8):
+        ev = _make_event(
+            started_at=base + timedelta(seconds=idx * 20),
+            duration_sec=15,
+            category=ActivityCategory.PRODUCTIVITY,
+            app_name=f"prod-tab-{idx}",
+            source="browser-ext",
+        )
+        prod_fired.extend(engine.evaluate(ev))
+    assert prod_fired == []
+
+    # Rapid Communication/Social interruptions MUST fire ping_burst
     fired = []
     for idx in range(5):
         ev = _make_event(
-            started_at=base + timedelta(seconds=idx * 15),
+            started_at=base + timedelta(minutes=3, seconds=idx * 15),
             duration_sec=30,
             category=ActivityCategory.COMMUNICATION,
             app_name="Slack",
@@ -109,34 +130,46 @@ def test_ping_burst_fires_on_rapid_events() -> None:
     assert len(fired) == 1
     assert fired[0].rule_id == AlertRuleId.PING_BURST
     assert fired[0].observed_value == 5.0
+    assert fired[0].metadata["domain"] == "focus_hygiene"
 
 
-def test_late_night_guard_only_triggers_during_quiet_hours() -> None:
+def test_late_night_guard_requires_min_duration_and_quiet_hours() -> None:
     # Default timezone is Asia/Taipei (UTC+8): quiet hours 23:00-05:59 TPE = 15:00-21:59 UTC
     engine = SlidingWindowAlertEngine(
         AlertEngineConfig(
             late_night_start_hour_utc=23,
             late_night_end_hour_utc=6,
+            late_night_min_duration_sec=180,
             timezone_name="Asia/Taipei",
             doomscrolling_threshold_sec=99999,
             ping_burst_threshold=99,
+            daily_budget_warning_sec=99999,
+            marathon_warning_sec=99999,
         )
     )
     # 08:00 UTC = 16:00 Asia/Taipei (daytime) -> no alert
-    daytime = _make_event(started_at=datetime(2026, 12, 18, 8, 0, 0, tzinfo=UTC), duration_sec=120)
+    daytime = _make_event(started_at=datetime(2026, 12, 18, 8, 0, 0, tzinfo=UTC), duration_sec=300)
     assert engine.evaluate(daytime) == []
 
-    # 15:30 UTC = 23:30 Asia/Taipei (quiet hours) -> WARNING alert in Asia/Taipei
+    # 15:20 UTC = 23:20 Asia/Taipei short 30s glance (< 180s) -> suppressed
+    glance = _make_event(
+        started_at=datetime(2026, 12, 18, 15, 20, 0, tzinfo=UTC),
+        duration_sec=30,
+        app_name="threads.com",
+    )
+    assert engine.evaluate(glance) == []
+
+    # 15:25 UTC = 23:25 Asia/Taipei 160s more -> cumulative 190s (>= 180s) -> WARNING alert
     night = _make_event(
-        started_at=datetime(2026, 12, 18, 15, 30, 0, tzinfo=UTC),
-        duration_sec=180,
+        started_at=datetime(2026, 12, 18, 15, 25, 0, tzinfo=UTC),
+        duration_sec=160,
         app_name="threads.com",
     )
     alerts = engine.evaluate(night)
     assert len(alerts) == 1
     assert alerts[0].rule_id == AlertRuleId.LATE_NIGHT_GUARD
     assert alerts[0].severity == AlertSeverity.WARNING
-    assert "23:30 (Asia/Taipei)" in alerts[0].message
+    assert "23:25 (Asia/Taipei)" in alerts[0].message
     assert alerts[0].metadata["timezone"] == "Asia/Taipei"
 
     # Explicit UTC override still works cleanly
@@ -144,22 +177,128 @@ def test_late_night_guard_only_triggers_during_quiet_hours() -> None:
         AlertEngineConfig(
             late_night_start_hour_utc=23,
             late_night_end_hour_utc=6,
+            late_night_min_duration_sec=120,
             timezone_name="UTC",
             doomscrolling_threshold_sec=99999,
             ping_burst_threshold=99,
+            daily_budget_warning_sec=99999,
+            marathon_warning_sec=99999,
         )
     )
     assert (
         utc_engine.evaluate(
-            _make_event(started_at=datetime(2026, 12, 18, 15, 30, 0, tzinfo=UTC), duration_sec=120)
+            _make_event(started_at=datetime(2026, 12, 18, 15, 30, 0, tzinfo=UTC), duration_sec=180)
         )
         == []
     )
     utc_alerts = utc_engine.evaluate(
-        _make_event(started_at=datetime(2026, 12, 18, 23, 30, 0, tzinfo=UTC), duration_sec=120)
+        _make_event(started_at=datetime(2026, 12, 18, 23, 30, 0, tzinfo=UTC), duration_sec=180)
     )
     assert len(utc_alerts) == 1
     assert "23:30 (UTC)" in utc_alerts[0].message
+
+
+def test_daily_distraction_budget_aggregates_across_devices() -> None:
+    engine = SlidingWindowAlertEngine(
+        AlertEngineConfig(
+            daily_budget_warning_sec=3600,
+            daily_budget_critical_sec=7200,
+            doomscrolling_threshold_sec=99999,
+            ping_burst_threshold=99,
+            marathon_warning_sec=99999,
+            timezone_name="Asia/Taipei",
+        )
+    )
+    # 04:00 UTC = 12:00 Asia/Taipei (daytime)
+    base = datetime(2026, 12, 23, 4, 0, 0, tzinfo=UTC)
+    # 35m on Mac Chrome -> under 60m budget
+    assert (
+        engine.evaluate(
+            _make_event(
+                started_at=base,
+                duration_sec=2100,
+                device_id="macos-laptop",
+                app_name="youtube.com",
+                category=ActivityCategory.ENTERTAINMENT,
+            )
+        )
+        == []
+    )
+    # 30m on iPhone -> 65m combined -> WARNING fires once
+    warn = engine.evaluate(
+        _make_event(
+            started_at=base + timedelta(hours=1),
+            duration_sec=1800,
+            device_id="iphone-15-plus",
+            app_name="Instagram",
+            category=ActivityCategory.SOCIAL,
+        )
+    )
+    assert len(warn) == 1
+    assert warn[0].rule_id == AlertRuleId.DAILY_DISTRACTION_BUDGET
+    assert warn[0].severity == AlertSeverity.WARNING
+    assert warn[0].observed_value == 3900.0
+
+    # Additional 60m -> 125m combined -> CRITICAL fires
+    crit = engine.evaluate(
+        _make_event(
+            started_at=base + timedelta(hours=3),
+            duration_sec=3600,
+            device_id="iphone-15-plus",
+            app_name="JPTT",
+            category=ActivityCategory.ENTERTAINMENT,
+        )
+    )
+    assert len(crit) == 1
+    assert crit[0].rule_id == AlertRuleId.DAILY_DISTRACTION_BUDGET
+    assert crit[0].severity == AlertSeverity.CRITICAL
+
+
+def test_marathon_screen_fatigue_resets_after_break() -> None:
+    engine = SlidingWindowAlertEngine(
+        AlertEngineConfig(
+            marathon_warning_sec=5400,
+            marathon_critical_sec=9000,
+            marathon_break_gap_sec=300,
+            ping_burst_threshold=99,
+            cooldown_sec=900,
+        )
+    )
+    base = datetime(2026, 12, 23, 2, 0, 0, tzinfo=UTC)
+    # 50m + 45m continuous Productivity (no gap > 5m) -> 95m -> WARNING
+    assert (
+        engine.evaluate(
+            _make_event(
+                started_at=base,
+                duration_sec=3000,
+                category=ActivityCategory.PRODUCTIVITY,
+                app_name="Antigravity",
+            )
+        )
+        == []
+    )
+    warn = engine.evaluate(
+        _make_event(
+            started_at=base + timedelta(seconds=3060),
+            duration_sec=2700,
+            category=ActivityCategory.PRODUCTIVITY,
+            app_name="Antigravity",
+        )
+    )
+    assert len(warn) == 1
+    assert warn[0].rule_id == AlertRuleId.MARATHON_SCREEN_FATIGUE
+    assert warn[0].severity == AlertSeverity.WARNING
+
+    # Take a 10-minute break (> 300s) -> streak resets, 30m session does NOT alert
+    after_break = engine.evaluate(
+        _make_event(
+            started_at=base + timedelta(seconds=3060 + 2700 + 600),
+            duration_sec=1800,
+            category=ActivityCategory.PRODUCTIVITY,
+            app_name="Antigravity",
+        )
+    )
+    assert after_break == []
 
 
 class _FakeCursor:

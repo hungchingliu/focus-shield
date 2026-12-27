@@ -10,7 +10,7 @@ import {
   getReady,
 } from "./api/client";
 import { AppBreakdownTable } from "./components/AppBreakdownTable";
-import { CategoryBarChart } from "./components/CategoryBarChart";
+import { CategoryBarChart, type CategoryScope } from "./components/CategoryBarChart";
 import { DailyTrendChart } from "./components/DailyTrendChart";
 import { FilterBar, type RangePreset } from "./components/FilterBar";
 import { KpiCards } from "./components/KpiCards";
@@ -42,6 +42,8 @@ export default function App() {
   const [totalDurationSec, setTotalDurationSec] = useState<number>(0);
 
   const [selectedDate, setSelectedDate] = useState<string>(defaultTo);
+  const [categoryScope, setCategoryScope] = useState<CategoryScope>("range");
+  const [dayCategories, setDayCategories] = useState<CategoryBreakdownItem[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
 
   const [apps, setApps] = useState<AppBreakdownItem[]>([]);
@@ -117,21 +119,30 @@ export default function App() {
     setLoadingApps(true);
     void (async () => {
       try {
-        const res = await getAppBreakdown({
-          date: selectedDate,
-          deviceId: deviceId || undefined,
-          category: selectedCategory ?? undefined,
-          limit: 50,
-          offset: 0,
-        });
-        setApps(res.items);
-        setAppsTotal(res.total);
+        const [appsRes, dayCatsRes] = await Promise.all([
+          getAppBreakdown({
+            date: selectedDate,
+            deviceId: deviceId || undefined,
+            category: selectedCategory ?? undefined,
+            limit: 50,
+            offset: 0,
+          }),
+          getCategoryBreakdown({
+            from: selectedDate,
+            to: selectedDate,
+            deviceId: deviceId || undefined,
+          }),
+        ]);
+        setApps(appsRes.items);
+        setAppsTotal(appsRes.total);
+        setDayCategories(dayCatsRes.items);
       } catch (err) {
         if (err instanceof ApiClientError) {
           setErrorBanner(`${err.code}: ${err.message}`);
         }
         setApps([]);
         setAppsTotal(0);
+        setDayCategories([]);
       } finally {
         setLoadingApps(false);
       }
@@ -173,6 +184,12 @@ export default function App() {
     setPreset(nextPreset);
     setToDate(end);
     setFromDate(shiftIsoDate(end, -days));
+    setCategoryScope("range");
+  };
+
+  const handleSelectDate = (metricDate: string) => {
+    setSelectedDate(metricDate);
+    setCategoryScope("day");
   };
 
   return (
@@ -224,10 +241,12 @@ export default function App() {
           onChangeFrom={(val) => {
             setPreset("custom");
             setFromDate(val);
+            setCategoryScope("range");
           }}
           onChangeTo={(val) => {
             setPreset("custom");
             setToDate(val);
+            setCategoryScope("range");
           }}
           onChangeDevice={setDeviceId}
           onRefresh={() => void loadRangeData()}
@@ -251,11 +270,15 @@ export default function App() {
           <DailyTrendChart
             items={trends}
             selectedDate={selectedDate}
-            onSelectDate={setSelectedDate}
+            onSelectDate={handleSelectDate}
           />
           <CategoryBarChart
-            items={categories}
+            items={categoryScope === "day" ? dayCategories : categories}
+            scope={categoryScope}
+            selectedDate={selectedDate}
+            rangeLabel={`${fromDate} to ${toDate}`}
             selectedCategory={selectedCategory}
+            onChangeScope={setCategoryScope}
             onToggleCategory={(cat) =>
               setSelectedCategory((prev) => (prev === cat ? null : cat))
             }

@@ -11,9 +11,15 @@ import {
 import type { CategoryBreakdownItem } from "../types/api";
 import { categoryColor, formatDuration } from "../utils/format";
 
+export type CategoryScope = "day" | "range";
+
 interface CategoryBarChartProps {
   items: CategoryBreakdownItem[];
+  scope: CategoryScope;
+  selectedDate: string;
+  rangeLabel: string;
   selectedCategory: string | null;
+  onChangeScope: (scope: CategoryScope) => void;
   onToggleCategory: (category: string) => void;
 }
 
@@ -27,7 +33,11 @@ interface BarDatum {
 
 export function CategoryBarChart({
   items,
+  scope,
+  selectedDate,
+  rangeLabel,
   selectedCategory,
+  onChangeScope,
   onToggleCategory,
 }: CategoryBarChartProps) {
   const data: BarDatum[] = items.map((item) => ({
@@ -40,22 +50,53 @@ export function CategoryBarChart({
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-      <div className="mb-4 flex items-center justify-between">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 className="text-sm font-semibold text-slate-900">Category Breakdown</h2>
           <p className="text-xs text-slate-500">
-            Click a category bar to filter the daily app table
+            {scope === "day" && selectedDate
+              ? `Showing ${selectedDate} • click a bar to filter apps`
+              : `Showing ${rangeLabel} • click a day on the left or a bar to filter`}
           </p>
         </div>
-        {selectedCategory && (
-          <button
-            type="button"
-            onClick={() => onToggleCategory(selectedCategory)}
-            className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-200"
-          >
-            Filter: {selectedCategory} ×
-          </button>
-        )}
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px]">
+            <button
+              type="button"
+              disabled={!selectedDate}
+              onClick={() => onChangeScope("day")}
+              className={`rounded-md px-2 py-0.5 font-medium transition ${
+                scope === "day"
+                  ? "bg-white text-indigo-700 shadow-sm"
+                  : "text-slate-600 hover:text-slate-900 disabled:opacity-40"
+              }`}
+            >
+              {selectedDate ? `Day (${selectedDate.slice(5)})` : "Day"}
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeScope("range")}
+              className={`rounded-md px-2 py-0.5 font-medium transition ${
+                scope === "range"
+                  ? "bg-white text-indigo-700 shadow-sm"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Range
+            </button>
+          </div>
+
+          {selectedCategory && (
+            <button
+              type="button"
+              onClick={() => onToggleCategory(selectedCategory)}
+              className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-200"
+            >
+              Filter: {selectedCategory} ×
+            </button>
+          )}
+        </div>
       </div>
 
       {data.length === 0 ? (

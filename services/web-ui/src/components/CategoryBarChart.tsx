@@ -104,57 +104,94 @@ export function CategoryBarChart({
           No category data in this date range.
         </div>
       ) : (
-        <div className="h-64 w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={data} margin={{ top: 8, right: 16, left: 0, bottom: 8 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-              <XAxis
-                dataKey="category"
-                tick={{ fontSize: 11, fill: "#64748b" }}
-                tickLine={false}
-              />
-              <YAxis tick={{ fontSize: 11, fill: "#64748b" }} tickLine={false} unit="m" />
-              <Tooltip
-                cursor={{ fill: "#f8fafc" }}
-                content={({ active, payload }) => {
-                  if (!active || !payload || payload.length === 0) return null;
-                  const datum = payload[0].payload as BarDatum;
-                  return (
-                    <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs shadow-md">
-                      <p className="font-semibold text-slate-900">{datum.category}</p>
-                      <p className="mt-1 text-slate-700">
-                        Duration: {formatDuration(datum.total_duration_sec)} ({datum.share_pct.toFixed(1)}%)
-                      </p>
-                      <p className="text-slate-500">Sessions: {datum.session_count}</p>
-                    </div>
-                  );
-                }}
-              />
-              <Bar
-                dataKey="minutes"
-                radius={[6, 6, 0, 0]}
-                className="cursor-pointer"
-                onClick={(entry) => {
-                  if (entry && typeof entry.category === "string") {
-                    onToggleCategory(entry.category);
+        <>
+          <div className="h-60 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={data}
+                margin={{ top: 8, right: 16, left: 0, bottom: 8 }}
+                onClick={(state) => {
+                  if (state && typeof state.activeLabel === "string") {
+                    onToggleCategory(state.activeLabel);
                   }
                 }}
               >
-                {data.map((entry) => {
-                  const isDimmed =
-                    selectedCategory !== null && selectedCategory !== entry.category;
-                  return (
-                    <Cell
-                      key={entry.category}
-                      fill={categoryColor(entry.category)}
-                      fillOpacity={isDimmed ? 0.3 : 1}
-                    />
-                  );
-                })}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                <XAxis
+                  dataKey="category"
+                  tick={{ fontSize: 11, fill: "#64748b" }}
+                  tickLine={false}
+                />
+                <YAxis tick={{ fontSize: 11, fill: "#64748b" }} tickLine={false} unit="m" />
+                <Tooltip
+                  cursor={{ fill: "#f8fafc" }}
+                  content={({ active, payload }) => {
+                    if (!active || !payload || payload.length === 0) return null;
+                    const datum = payload[0].payload as BarDatum;
+                    return (
+                      <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs shadow-md">
+                        <p className="font-semibold text-slate-900">{datum.category}</p>
+                        <p className="mt-1 text-slate-700">
+                          Duration: {formatDuration(datum.total_duration_sec)} (
+                          {datum.share_pct.toFixed(1)}%)
+                        </p>
+                        <p className="text-slate-500">Sessions: {datum.session_count}</p>
+                      </div>
+                    );
+                  }}
+                />
+                <Bar
+                  dataKey="minutes"
+                  minPointSize={6}
+                  radius={[6, 6, 0, 0]}
+                  className="cursor-pointer"
+                >
+                  {data.map((entry) => {
+                    const isDimmed =
+                      selectedCategory !== null && selectedCategory !== entry.category;
+                    return (
+                      <Cell
+                        key={entry.category}
+                        fill={categoryColor(entry.category)}
+                        fillOpacity={isDimmed ? 0.3 : 1}
+                      />
+                    );
+                  })}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+
+          <div className="mt-3 flex flex-wrap gap-1.5 border-t border-slate-100 pt-3">
+            {data.map((entry) => {
+              const isActive = selectedCategory === entry.category;
+              const isDimmed = selectedCategory !== null && !isActive;
+              return (
+                <button
+                  key={entry.category}
+                  type="button"
+                  onClick={() => onToggleCategory(entry.category)}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                    isActive
+                      ? "border-indigo-500 bg-indigo-50 text-indigo-800 shadow-sm"
+                      : isDimmed
+                        ? "border-slate-200 bg-white text-slate-400 hover:border-slate-300 hover:text-slate-700"
+                        : "border-slate-200 bg-slate-50/70 text-slate-700 hover:border-slate-300 hover:bg-slate-100"
+                  }`}
+                >
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: categoryColor(entry.category) }}
+                  />
+                  <span>{entry.category}</span>
+                  <span className="text-[10px] text-slate-500">
+                    {formatDuration(entry.total_duration_sec)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </>
       )}
     </div>
   );

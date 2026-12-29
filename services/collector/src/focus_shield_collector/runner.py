@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import threading
 import time
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ from focus_shield_collector.config import CollectorConfig
 from focus_shield_collector.ios_biome import (
     IOS_BIOME_WATERMARK_STATE_KEY,
     read_ios_biome_events,
+    read_local_mac_biome_events,
 )
 from focus_shield_collector.ios_knowledge import (
     IOS_WATERMARK_STATE_KEY,
@@ -91,6 +93,7 @@ class CollectorRunner:
                 min_session_sec=config.min_session_sec,
                 on_browser_activity=self._aggregator.mark_browser_extension_active,
                 status_provider=self._status_snapshot,
+                mac_backfill_handler=self.backfill_mac_from_biome,
                 logger=logger,
             )
             if enable_loopback
@@ -106,6 +109,57 @@ class CollectorRunner:
             "transport_mode": self._cfg.transport_mode.value,
             "last_flush_transport": self._last_flush_transport,
             "last_flush_error": self._last_flush_error,
+        }
+
+    def backfill_mac_from_biome(self, req: dict[str, Any]) -> dict[str, Any]:
+        """Backfill local macOS foreground intervals from Apple Biome App.InFocus/local."""
+        start = date.fromisoformat(str(req["start_date"]))
+        end = date.fromisoformat(str(req["end_date"]))
+        if start > end:
+            raise ValueError("start_date must be <= end_date")
+        dry_run = bool(req.get("dry_run", True))
+        exclude_browsers = bool(req.get("exclude_browsers", True))
+        exclude_apps = set(self._cfg.browser_app_names) if exclude_browsers else set()
+
+        res = read_local_mac_biome_events(
+            start_date=start,
+            end_date=end,
+            device_id=self._cfg.device_id,
+            device_name=self._cfg.device_name,
+            privacy=self._privacy,
+            categorizer=self._categorizer,
+            exclude_apps=exclude_apps,
+            min_session_sec=self._cfg.min_session_sec,
+        )
+        events = res.pop("events")
+        enqueued = 0
+        delivered = 0
+        if not dry_run and events:
+            enqueued = self._spool.enqueue(events)
+            # Drain in chunks up to flush_batch_size until flushed
+            while True:
+                flush_res = self.flush_spool_once(ignore_backoff=True)
+                if flush_res is None:
+                    break
+                delivered += flush_res.delivered_count
+        self._logger.info(
+            "macos_biome_backfill_completed",
+            start_date=start.isoformat(),
+            end_date=end.isoformat(),
+            dry_run=dry_run,
+            events_matched=len(events),
+            enqueued=enqueued,
+            delivered=delivered,
+        )
+        return {
+            "status": "ok",
+            "start_date": start.isoformat(),
+            "end_date": end.isoformat(),
+            "dry_run": dry_run,
+            "exclude_browsers": exclude_browsers,
+            "enqueued": enqueued,
+            "delivered": delivered,
+            **res,
         }
 
     def poll_once(self) -> int:

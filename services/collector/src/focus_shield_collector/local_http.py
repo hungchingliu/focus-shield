@@ -118,6 +118,7 @@ class LocalLoopbackServer:
         min_session_sec: int = 3,
         on_browser_activity: Callable[[], None] | None = None,
         status_provider: Callable[[], dict[str, Any]] | None = None,
+        mac_backfill_handler: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
         logger: structlog.stdlib.BoundLogger | None = None,
     ) -> None:
         if host not in {"127.0.0.1", "localhost", "::1"}:
@@ -135,6 +136,7 @@ class LocalLoopbackServer:
         self._min_session_sec = min_session_sec
         self._on_browser_activity = on_browser_activity
         self._status_provider = status_provider
+        self._mac_backfill_handler = mac_backfill_handler
         self._logger = logger
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -174,10 +176,24 @@ class LocalLoopbackServer:
             return (int(HTTPStatus.NOT_FOUND), {"error": "not_found"})
 
         if method == "POST":
+            expected = f"Bearer {self._local_token}"
+            if path == "/v1/backfill-mac":
+                if not hmac.compare_digest(authorization, expected):
+                    return (int(HTTPStatus.UNAUTHORIZED), {"error": "invalid_local_token"})
+                if self._mac_backfill_handler is None:
+                    return (int(HTTPStatus.NOT_FOUND), {"error": "backfill_unavailable"})
+                try:
+                    req_obj = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+                    if not isinstance(req_obj, dict):
+                        raise ValueError("JSON object expected")
+                    result = self._mac_backfill_handler(req_obj)
+                    return (int(HTTPStatus.OK), result)
+                except Exception as exc:
+                    return (int(HTTPStatus.BAD_REQUEST), {"error": str(exc)})
+
             if path != "/v1/browser-events":
                 return (int(HTTPStatus.NOT_FOUND), {"error": "not_found"})
 
-            expected = f"Bearer {self._local_token}"
             if not hmac.compare_digest(authorization, expected):
                 return (int(HTTPStatus.UNAUTHORIZED), {"error": "invalid_local_token"})
 

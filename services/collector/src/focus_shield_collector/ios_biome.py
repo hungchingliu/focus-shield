@@ -5,16 +5,20 @@ import struct
 import tempfile
 from collections import Counter
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from focus_shield.contracts import RawActivityEvent, split_event_at_utc_midnight
-from focus_shield_collector.aggregator import build_deterministic_event_id
+from focus_shield_collector.aggregator import (
+    SOURCE_MACOS_WINDOW,
+    build_deterministic_event_id,
+)
 from focus_shield_collector.categorizer import ActivityCategorizer
 from focus_shield_collector.ios_bundles import (
     DEFAULT_DENIED_IOS_BUNDLES,
     IosBundleResolver,
+    humanize_bundle_id,
     resolve_ios_device_identity,
 )
 from focus_shield_collector.ios_knowledge import (
@@ -27,6 +31,49 @@ from focus_shield_collector.privacy import PrivacyFilter
 DEFAULT_BIOME_INFOCUS_REMOTE_DIR = (
     Path.home() / "Library" / "Biome" / "streams" / "restricted" / "App.InFocus" / "remote"
 )
+DEFAULT_BIOME_INFOCUS_LOCAL_DIR = (
+    Path.home() / "Library" / "Biome" / "streams" / "restricted" / "App.InFocus" / "local"
+)
+
+DEFAULT_MACOS_BUNDLES: dict[str, str] = {
+    "com.google.antigravity": "Antigravity",
+    "com.microsoft.vscode": "Visual Studio Code",
+    "com.todesktop.230313mzl4w4u92": "Cursor",
+    "com.exafunction.windsurf": "Windsurf",
+    "dev.zed.zed": "Zed",
+    "com.anthropic.claudefordesktop": "Claude",
+    "com.openai.chat": "ChatGPT",
+    "com.google.geminimacos": "Gemini",
+    "com.google.gemini": "Gemini",
+    "com.electron.dockerdesktop": "Docker Desktop",
+    "com.google.chrome": "Google Chrome",
+    "com.google.chrome.canary": "Google Chrome Canary",
+    "org.chromium.chromium": "Chromium",
+    "com.apple.safari": "Safari",
+    "com.apple.terminal": "Terminal",
+    "com.googlecode.iterm2": "iTerm2",
+    "dev.warp.warp-stable": "Warp",
+    "com.mitchellh.ghostty": "Ghostty",
+    "com.apple.finder": "Finder",
+    "com.apple.mail": "Mail",
+    "com.apple.notes": "Notes",
+    "com.apple.ical": "Calendar",
+    "com.apple.preview": "Preview",
+    "com.apple.systempreferences": "System Settings",
+    "com.apple.activitymonitor": "Activity Monitor",
+    "com.apple.dt.xcode": "Xcode",
+    "com.docker.docker": "Docker Desktop",
+    "com.tinyspeck.slackmacgap": "Slack",
+    "com.hnc.discord": "Discord",
+    "us.zoom.xos": "zoom.us",
+    "jp.naver.line.mac": "LINE",
+    "com.apple.mobilesms": "Messages",
+    "com.spotify.client": "Spotify",
+    "com.apple.music": "Music",
+    "notion.id": "Notion",
+    "md.obsidian": "Obsidian",
+    "com.figma.desktop": "Figma",
+}
 IOS_BIOME_WATERMARK_STATE_KEY = "ios_biome_last_cocoa_ts"
 SEGB_MAGIC = b"SEGB"
 SEGB_V2_HEADER_SIZE = 32
@@ -480,3 +527,106 @@ def read_ios_biome_events(
         rows_dropped=rows_dropped,
         devices_seen=sorted(devices_seen),
     )
+
+
+def resolve_macos_bundle_name(bundle_id: str) -> str:
+    """Resolve a macOS CFBundleIdentifier to its canonical desktop display name."""
+    norm = bundle_id.strip().lower()
+    if norm in DEFAULT_MACOS_BUNDLES:
+        return DEFAULT_MACOS_BUNDLES[norm]
+    return humanize_bundle_id(bundle_id)
+
+
+def read_local_mac_biome_events(
+    *,
+    start_date: date,
+    end_date: date,
+    device_id: str,
+    device_name: str,
+    privacy: PrivacyFilter,
+    categorizer: ActivityCategorizer,
+    exclude_apps: set[str] | None = None,
+    biome_local_dir: Path = DEFAULT_BIOME_INFOCUS_LOCAL_DIR,
+    min_session_sec: int = 3,
+) -> dict[str, Any]:
+    """Backfill local macOS foreground app intervals from Apple Biome App.InFocus/local."""
+    if not biome_local_dir.exists():
+        raise FileNotFoundError(f"Biome local directory not found at {biome_local_dir}")
+
+    # macOS stores local segments directly under App.InFocus/local/ (or nested subdirs).
+    seg_count, records = _read_device_records_snapshot(biome_local_dir)
+    if seg_count == 0:
+        for child in sorted(p for p in biome_local_dir.iterdir() if p.is_dir()):
+            c_segs, c_recs = _read_device_records_snapshot(child)
+            seg_count += c_segs
+            records.extend(c_recs)
+
+    intervals = _reconstruct_intervals(records, min_session_sec=min_session_sec)
+    excluded_norm = {a.strip().lower() for a in (exclude_apps or set())}
+
+    events: list[RawActivityEvent] = []
+    rows_dropped = 0
+    by_app: Counter[str] = Counter()
+    by_date: Counter[str] = Counter()
+
+    for bundle_id, start_utc, end_utc, _end_cocoa in intervals:
+        if end_utc.date() < start_date or start_utc.date() > end_date:
+            continue
+        if not bundle_id or bundle_id.lower() in DEFAULT_DENIED_IOS_BUNDLES:
+            rows_dropped += 1
+            continue
+
+        app_name = resolve_macos_bundle_name(bundle_id)
+        if (
+            app_name.lower() in excluded_norm
+            or privacy.is_app_denied(app_name)
+            or privacy.is_app_denied(bundle_id)
+        ):
+            rows_dropped += 1
+            continue
+
+        duration_sec = round((end_utc - start_utc).total_seconds())
+        if duration_sec < min_session_sec or duration_sec > 86400:
+            rows_dropped += 1
+            continue
+
+        category = categorizer.categorize_app(app_name)
+        base_event = RawActivityEvent(
+            event_id=build_deterministic_event_id(
+                device_id=device_id,
+                source=SOURCE_MACOS_WINDOW,
+                app_name=app_name,
+                started_at=start_utc,
+                ended_at=end_utc,
+            ),
+            source=SOURCE_MACOS_WINDOW,
+            device_id=device_id,
+            device_name=device_name,
+            app_name=app_name,
+            title="",
+            category=category,
+            started_at=start_utc,
+            ended_at=end_utc,
+            duration_sec=duration_sec,
+            metadata={
+                "collector": "macos-biome-backfill",
+                "stream": "App.InFocus/local",
+                "bundle_id": bundle_id,
+            },
+        )
+        for part in split_event_at_utc_midnight(base_event):
+            ev_date = part.started_at.date()
+            if start_date <= ev_date <= end_date:
+                events.append(part)
+                by_app[f"{part.app_name} ({part.category.value})"] += part.duration_sec
+                by_date[ev_date.isoformat()] += part.duration_sec
+
+    return {
+        "events": events,
+        "segment_files": seg_count,
+        "records_decoded": len(records),
+        "events_matched": len(events),
+        "rows_dropped": rows_dropped,
+        "by_date_sec": dict(sorted(by_date.items())),
+        "top_apps_sec": dict(by_app.most_common(20)),
+    }

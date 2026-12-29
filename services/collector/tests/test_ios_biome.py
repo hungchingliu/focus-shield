@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import struct
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from focus_shield.contracts import ActivityCategory
@@ -12,6 +12,7 @@ from focus_shield_collector.ios_biome import (
     inspect_biome_remote_dir,
     parse_segb_v2_bytes,
     read_ios_biome_events,
+    read_local_mac_biome_events,
 )
 from focus_shield_collector.ios_knowledge import SOURCE_IOS_SCREENTIME, utc_to_cocoa
 from focus_shield_collector.logging import configure_logging
@@ -206,3 +207,47 @@ def test_runner_syncs_biome_with_incremental_watermark(tmp_path: Path) -> None:
         assert third["enqueued"] == 1
     finally:
         runner._spool.close()
+
+
+def test_read_local_mac_biome_events_backfills_non_browser_apps(tmp_path: Path) -> None:
+    t0 = datetime(2026, 12, 28, 4, 0, 0, tzinfo=UTC)
+    c0 = utc_to_cocoa(t0)
+
+    local_dir = tmp_path / "local"
+    local_dir.mkdir(parents=True)
+    (local_dir / "819092423821152").write_bytes(
+        _build_segb_v2_file(
+            [
+                ("com.google.antigravity", True, c0, 1),
+                ("com.google.antigravity", False, c0 + 900, 1),
+                ("com.google.Chrome", True, c0 + 910, 1),
+                ("com.google.Chrome", False, c0 + 1500, 1),
+                ("com.spotify.client", True, c0 + 1510, 1),
+                ("com.spotify.client", False, c0 + 1810, 1),
+            ],
+            creation_ts=c0,
+        )
+    )
+
+    privacy = PrivacyFilter(
+        denylist_apps=["1Password"],
+        denylist_domains=[],
+        title_mode=TitleMode.HASH,
+    )
+    res = read_local_mac_biome_events(
+        start_date=date(2026, 12, 28),
+        end_date=date(2026, 12, 28),
+        device_id="macos-test",
+        device_name="MacBook (macOS)",
+        privacy=privacy,
+        categorizer=ActivityCategorizer(),
+        exclude_apps={"Google Chrome"},
+        biome_local_dir=local_dir,
+    )
+    events = res["events"]
+    assert len(events) == 2
+    assert {ev.app_name for ev in events} == {"Antigravity", "Spotify"}
+    assert res["by_date_sec"] == {"2026-12-28": 1200}
+    anti = next(ev for ev in events if ev.app_name == "Antigravity")
+    assert anti.category == ActivityCategory.PRODUCTIVITY
+    assert anti.source == "macos-window"

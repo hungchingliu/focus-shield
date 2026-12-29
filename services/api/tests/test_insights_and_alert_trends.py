@@ -229,6 +229,7 @@ class _FakePgRepo:
     async def get_app_breakdown(
         self,
         metric_date: date,
+        end_date: date | None = None,
         device_id: str | None = None,
         category: str | None = None,
         limit: int = 50,
@@ -286,6 +287,7 @@ class _FakeChRepo:
     async def get_raw_events(
         self,
         metric_date: date,
+        end_date: date | None = None,
         device_id: str | None = None,
         app_name: str | None = None,
         category: str | None = None,

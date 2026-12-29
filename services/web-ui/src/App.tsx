@@ -54,7 +54,7 @@ export default function App() {
   const [focusInsights, setFocusInsights] = useState<FocusInsightsResponse | null>(null);
 
   const [selectedDate, setSelectedDate] = useState<string>(defaultTo);
-  const [categoryScope, setCategoryScope] = useState<CategoryScope>("range");
+  const [detailScope, setDetailScope] = useState<CategoryScope>("range");
   const [dayCategories, setDayCategories] = useState<CategoryBreakdownItem[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
 
@@ -134,27 +134,42 @@ export default function App() {
   }, [loadRangeData]);
 
   useEffect(() => {
-    if (!selectedDate) return;
+    if (detailScope === "day" && !selectedDate) return;
     setLoadingApps(true);
     void (async () => {
       try {
+        const appArgs =
+          detailScope === "day"
+            ? {
+                date: selectedDate,
+                deviceId: deviceId || undefined,
+                category: selectedCategory ?? undefined,
+                limit: 50,
+                offset: 0,
+              }
+            : {
+                from: fromDate,
+                to: toDate,
+                deviceId: deviceId || undefined,
+                category: selectedCategory ?? undefined,
+                limit: 50,
+                offset: 0,
+              };
         const [appsRes, dayCatsRes] = await Promise.all([
-          getAppBreakdown({
-            date: selectedDate,
-            deviceId: deviceId || undefined,
-            category: selectedCategory ?? undefined,
-            limit: 50,
-            offset: 0,
-          }),
-          getCategoryBreakdown({
-            from: selectedDate,
-            to: selectedDate,
-            deviceId: deviceId || undefined,
-          }),
+          getAppBreakdown(appArgs),
+          selectedDate
+            ? getCategoryBreakdown({
+                from: selectedDate,
+                to: selectedDate,
+                deviceId: deviceId || undefined,
+              })
+            : Promise.resolve(null),
         ]);
         setApps(appsRes.items);
         setAppsTotal(appsRes.total);
-        setDayCategories(dayCatsRes.items);
+        if (dayCatsRes) {
+          setDayCategories(dayCatsRes.items);
+        }
       } catch (err) {
         if (err instanceof ApiClientError) {
           setErrorBanner(`${err.code}: ${err.message}`);
@@ -166,7 +181,7 @@ export default function App() {
         setLoadingApps(false);
       }
     })();
-  }, [selectedDate, deviceId, selectedCategory]);
+  }, [detailScope, selectedDate, fromDate, toDate, deviceId, selectedCategory]);
 
   useEffect(() => {
     if (!selectedApp) return;
@@ -174,13 +189,24 @@ export default function App() {
     setDrawerError(null);
     void (async () => {
       try {
-        const res = await getRawEvents({
-          date: selectedApp.metric_date,
-          deviceId: selectedApp.device_id,
-          appName: selectedApp.app_name,
-          limit: 100,
-          offset: 0,
-        });
+        const rawArgs =
+          detailScope === "day"
+            ? {
+                date: selectedDate || selectedApp.metric_date,
+                deviceId: selectedApp.device_id,
+                appName: selectedApp.app_name,
+                limit: 100,
+                offset: 0,
+              }
+            : {
+                from: fromDate,
+                to: toDate,
+                deviceId: selectedApp.device_id,
+                appName: selectedApp.app_name,
+                limit: 100,
+                offset: 0,
+              };
+        const res = await getRawEvents(rawArgs);
         setRawEvents(res.items);
         setRawTotal(res.total);
       } catch (err) {
@@ -195,7 +221,7 @@ export default function App() {
         setLoadingRaw(false);
       }
     })();
-  }, [selectedApp]);
+  }, [selectedApp, detailScope, selectedDate, fromDate, toDate]);
 
   const handleSelectPreset = (nextPreset: "7d" | "14d" | "30d") => {
     const days = nextPreset === "7d" ? 6 : nextPreset === "14d" ? 13 : 29;
@@ -203,12 +229,16 @@ export default function App() {
     setPreset(nextPreset);
     setToDate(end);
     setFromDate(shiftIsoDate(end, -days));
-    setCategoryScope("range");
+    setDetailScope("range");
   };
 
   const handleSelectDate = (metricDate: string) => {
+    if (detailScope === "day" && selectedDate === metricDate) {
+      setDetailScope("range");
+      return;
+    }
     setSelectedDate(metricDate);
-    setCategoryScope("day");
+    setDetailScope("day");
   };
 
   return (
@@ -306,12 +336,12 @@ export default function App() {
           onChangeFrom={(val) => {
             setPreset("custom");
             setFromDate(val);
-            setCategoryScope("range");
+            setDetailScope("range");
           }}
           onChangeTo={(val) => {
             setPreset("custom");
             setToDate(val);
-            setCategoryScope("range");
+            setDetailScope("range");
           }}
           onChangeDevice={setDeviceId}
           onRefresh={() => void loadRangeData()}
@@ -337,15 +367,17 @@ export default function App() {
               <DailyTrendChart
                 items={trends}
                 selectedDate={selectedDate}
+                isDayScoped={detailScope === "day"}
                 onSelectDate={handleSelectDate}
+                onClearDayScope={() => setDetailScope("range")}
               />
               <CategoryBarChart
-                items={categoryScope === "day" ? dayCategories : categories}
-                scope={categoryScope}
+                items={detailScope === "day" ? dayCategories : categories}
+                scope={detailScope}
                 selectedDate={selectedDate}
                 rangeLabel={`${fromDate} to ${toDate}`}
                 selectedCategory={selectedCategory}
-                onChangeScope={setCategoryScope}
+                onChangeScope={setDetailScope}
                 onToggleCategory={(cat) =>
                   setSelectedCategory((prev) => (prev === cat ? null : cat))
                 }
@@ -353,11 +385,14 @@ export default function App() {
             </section>
 
             <AppBreakdownTable
+              scope={detailScope}
               metricDate={selectedDate}
+              rangeLabel={`${fromDate} to ${toDate}`}
               selectedCategory={selectedCategory}
               items={apps}
               total={appsTotal}
               loading={loadingApps}
+              onChangeScope={setDetailScope}
               onClearCategory={() => setSelectedCategory(null)}
               onSelectApp={setSelectedApp}
             />
@@ -376,6 +411,8 @@ export default function App() {
 
       <RawSessionDrawer
         selectedApp={selectedApp}
+        scopeLabel={detailScope === "day" ? selectedDate : `${fromDate} to ${toDate}`}
+        showEventDate={detailScope === "range"}
         events={rawEvents}
         total={rawTotal}
         loading={loadingRaw}

@@ -136,6 +136,8 @@ class AppBreakdownResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     metric_date: date = Field(examples=[date(2026, 12, 14)])
+    start_date: date | None = Field(default=None, examples=[date(2026, 12, 12)])
+    end_date: date | None = Field(default=None, examples=[date(2026, 12, 14)])
     device_id: str | None = Field(default=None, examples=["iphone-15-pro"])
     category: str | None = Field(default=None, examples=["Entertainment"])
     total: int = Field(ge=0, examples=[12])
@@ -169,6 +171,8 @@ class RawEventDrilldownResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     metric_date: date = Field(examples=[date(2026, 12, 14)])
+    start_date: date | None = Field(default=None, examples=[date(2026, 12, 12)])
+    end_date: date | None = Field(default=None, examples=[date(2026, 12, 14)])
     device_id: str | None = Field(default=None, examples=["iphone-15-pro"])
     app_name: str | None = Field(default=None, examples=["YouTube"])
     category: str | None = Field(default=None, examples=["Entertainment"])

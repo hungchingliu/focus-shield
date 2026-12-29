@@ -13,7 +13,9 @@ import { formatDuration } from "../utils/format";
 interface DailyTrendChartProps {
   items: DailyTrendPoint[];
   selectedDate: string;
+  isDayScoped?: boolean;
   onSelectDate: (metricDate: string) => void;
+  onClearDayScope?: () => void;
 }
 
 interface ChartDatum {
@@ -33,7 +35,9 @@ interface DotProps {
 export function DailyTrendChart({
   items,
   selectedDate,
+  isDayScoped = true,
   onSelectDate,
+  onClearDayScope,
 }: DailyTrendChartProps) {
   const data: ChartDatum[] = items.map((point) => ({
     metric_date: point.metric_date,
@@ -49,12 +53,20 @@ export function DailyTrendChart({
         <div>
           <h2 className="text-sm font-semibold text-slate-900">Daily Screen Time Trend</h2>
           <p className="text-xs text-slate-500">
-            Click a day point to inspect its app breakdown below
+            Click a day point to slice Category &amp; App breakdown (click again for full range)
           </p>
         </div>
-        {selectedDate && (
-          <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700">
-            Selected: {selectedDate}
+        {isDayScoped && selectedDate ? (
+          <button
+            type="button"
+            onClick={() => onClearDayScope?.()}
+            className="rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
+          >
+            Day: {selectedDate} ×
+          </button>
+        ) : (
+          <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">
+            Full Range
           </span>
         )}
       </div>
@@ -114,7 +126,7 @@ export function DailyTrendChart({
                   if (cx === undefined || cy === undefined || !payload) {
                     return <g key="empty" />;
                   }
-                  const isSelected = payload.metric_date === selectedDate;
+                  const isSelected = isDayScoped && payload.metric_date === selectedDate;
                   return (
                     <circle
                       key={payload.metric_date}

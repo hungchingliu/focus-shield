@@ -4,6 +4,8 @@ import { categoryColor, DISPLAY_TZ_LABEL, formatDuration, formatTaipeiTime } fro
 
 interface RawSessionDrawerProps {
   selectedApp: AppBreakdownItem | null;
+  scopeLabel?: string;
+  showEventDate?: boolean;
   events: RawEventDrilldownItem[];
   total: number;
   loading: boolean;
@@ -17,6 +19,8 @@ function formatClockOnly(iso: string): string {
 
 export function RawSessionDrawer({
   selectedApp,
+  scopeLabel,
+  showEventDate = false,
   events,
   total,
   loading,
@@ -45,7 +49,8 @@ export function RawSessionDrawer({
             </div>
             <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
               <Database className="h-3.5 w-3.5 text-amber-500" />
-              ClickHouse OLAP Drill-down • {selectedApp.metric_date} • {selectedApp.device_name}
+              ClickHouse OLAP Drill-down • {scopeLabel || selectedApp.metric_date} •{" "}
+              {selectedApp.device_name}
             </p>
           </div>
           <button
@@ -105,6 +110,11 @@ export function RawSessionDrawer({
                     <div className="flex items-center justify-between gap-3">
                       <div className="flex items-center gap-1.5 font-mono text-sm font-semibold text-slate-900">
                         <Clock className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                        {showEventDate && (
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">
+                            {ev.event_date.slice(5)}
+                          </span>
+                        )}
                         <span>
                           {formatClockOnly(ev.started_at)} → {formatClockOnly(ev.ended_at)}
                         </span>

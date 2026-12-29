@@ -67,6 +67,8 @@ export interface AppBreakdownItem {
 
 export interface AppBreakdownResponse {
   metric_date: string;
+  start_date?: string | null;
+  end_date?: string | null;
   device_id: string | null;
   category: string | null;
   total: number;
@@ -92,6 +94,8 @@ export interface RawEventDrilldownItem {
 
 export interface RawEventDrilldownResponse {
   metric_date: string;
+  start_date?: string | null;
+  end_date?: string | null;
   device_id: string | null;
   app_name: string | null;
   category: string | null;

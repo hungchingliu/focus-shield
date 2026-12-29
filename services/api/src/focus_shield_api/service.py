@@ -46,6 +46,31 @@ class AnalyticsService:
                 message=f"Date range cannot exceed {MAX_RANGE_DAYS} days.",
             )
 
+    @classmethod
+    def _resolve_date_or_range(
+        cls,
+        *,
+        metric_date: date | None,
+        start_date: date | None,
+        end_date: date | None,
+    ) -> tuple[date, date]:
+        if start_date is not None or end_date is not None:
+            if start_date is None or end_date is None:
+                raise ApiError(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    code="INVALID_DATE_RANGE",
+                    message="Provide both 'from' and 'to' dates, or a single 'date'.",
+                )
+            cls._validate_date_range(start_date, end_date)
+            return start_date, end_date
+        if metric_date is not None:
+            return metric_date, metric_date
+        raise ApiError(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            code="INVALID_DATE_RANGE",
+            message="Provide either 'date' or both 'from' and 'to' dates.",
+        )
+
     async def check_readiness(self) -> ReadinessResponse:
         pg_ok = await self._pg_repo.ping()
         ch_ok = await self._ch_repo.ping()
@@ -105,21 +130,31 @@ class AnalyticsService:
     async def get_app_breakdown(
         self,
         *,
-        metric_date: date,
+        metric_date: date | None = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
         device_id: str | None = None,
         category: str | None = None,
         limit: int = 50,
         offset: int = 0,
     ) -> AppBreakdownResponse:
-        items, total = await self._pg_repo.get_app_breakdown(
+        resolved_start, resolved_end = self._resolve_date_or_range(
             metric_date=metric_date,
+            start_date=start_date,
+            end_date=end_date,
+        )
+        items, total = await self._pg_repo.get_app_breakdown(
+            metric_date=resolved_start,
+            end_date=resolved_end,
             device_id=device_id,
             category=category,
             limit=limit,
             offset=offset,
         )
         return AppBreakdownResponse(
-            metric_date=metric_date,
+            metric_date=resolved_end,
+            start_date=resolved_start,
+            end_date=resolved_end,
             device_id=device_id,
             category=category,
             total=total,
@@ -131,15 +166,23 @@ class AnalyticsService:
     async def get_raw_events(
         self,
         *,
-        metric_date: date,
+        metric_date: date | None = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
         device_id: str | None = None,
         app_name: str | None = None,
         category: str | None = None,
         limit: int = 50,
         offset: int = 0,
     ) -> RawEventDrilldownResponse:
-        items, total = await self._ch_repo.get_raw_events(
+        resolved_start, resolved_end = self._resolve_date_or_range(
             metric_date=metric_date,
+            start_date=start_date,
+            end_date=end_date,
+        )
+        items, total = await self._ch_repo.get_raw_events(
+            metric_date=resolved_start,
+            end_date=resolved_end,
             device_id=device_id,
             app_name=app_name,
             category=category,
@@ -147,7 +190,9 @@ class AnalyticsService:
             offset=offset,
         )
         return RawEventDrilldownResponse(
-            metric_date=metric_date,
+            metric_date=resolved_end,
+            start_date=resolved_start,
+            end_date=resolved_end,
             device_id=device_id,
             app_name=app_name,
             category=category,

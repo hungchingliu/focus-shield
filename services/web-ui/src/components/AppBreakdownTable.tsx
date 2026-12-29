@@ -3,47 +3,66 @@ import type { AppBreakdownItem } from "../types/api";
 import { categoryColor, formatDuration, formatPeakHour } from "../utils/format";
 
 interface AppBreakdownTableProps {
+  scope: "day" | "range";
   metricDate: string;
+  rangeLabel: string;
   selectedCategory: string | null;
   items: AppBreakdownItem[];
   total: number;
   loading: boolean;
+  onChangeScope: (scope: "day" | "range") => void;
   onClearCategory: () => void;
   onSelectApp: (item: AppBreakdownItem) => void;
 }
 
 export function AppBreakdownTable({
+  scope,
   metricDate,
+  rangeLabel,
   selectedCategory,
   items,
   total,
   loading,
+  onChangeScope,
   onClearCategory,
   onSelectApp,
 }: AppBreakdownTableProps) {
   const maxDuration = items.reduce((max, item) => Math.max(max, item.total_duration_sec), 1);
+  const scopeTitle =
+    scope === "day" ? metricDate || "No date selected" : rangeLabel;
 
   return (
     <section className="rounded-xl border border-slate-200 bg-white shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-4">
         <div>
           <h2 className="text-sm font-semibold text-slate-900">
-            Daily App Breakdown — {metricDate || "No date selected"}
+            {scope === "day" ? "Daily App Breakdown" : "App Breakdown"} — {scopeTitle}
           </h2>
           <p className="text-xs text-slate-500">
             Served from PostgreSQL rollups ({total} app{total === 1 ? "" : "s"}). Click any row
             to drill down into raw ClickHouse sessions.
           </p>
         </div>
-        {selectedCategory && (
-          <button
-            type="button"
-            onClick={onClearCategory}
-            className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
-          >
-            Category: {selectedCategory} ×
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {scope === "day" && (
+            <button
+              type="button"
+              onClick={() => onChangeScope("range")}
+              className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Back to Range
+            </button>
+          )}
+          {selectedCategory && (
+            <button
+              type="button"
+              onClick={onClearCategory}
+              className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
+            >
+              Category: {selectedCategory} ×
+            </button>
+          )}
+        </div>
       </div>
 
       {loading ? (

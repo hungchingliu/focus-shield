@@ -86,7 +86,9 @@ export function getCategoryBreakdown(args: {
 }
 
 export function getAppBreakdown(args: {
-  date: string;
+  date?: string;
+  from?: string;
+  to?: string;
   deviceId?: string;
   category?: string;
   limit?: number;
@@ -94,6 +96,8 @@ export function getAppBreakdown(args: {
 }): Promise<AppBreakdownResponse> {
   return fetchJson<AppBreakdownResponse>("/v1/breakdown/apps", {
     date: args.date,
+    from: args.from,
+    to: args.to,
     device_id: args.deviceId,
     category: args.category,
     limit: args.limit ?? 50,
@@ -102,7 +106,9 @@ export function getAppBreakdown(args: {
 }
 
 export function getRawEvents(args: {
-  date: string;
+  date?: string;
+  from?: string;
+  to?: string;
   deviceId?: string;
   appName?: string;
   category?: string;
@@ -111,6 +117,8 @@ export function getRawEvents(args: {
 }): Promise<RawEventDrilldownResponse> {
   return fetchJson<RawEventDrilldownResponse>("/v1/drilldown/events", {
     date: args.date,
+    from: args.from,
+    to: args.to,
     device_id: args.deviceId,
     app_name: args.appName,
     category: args.category,

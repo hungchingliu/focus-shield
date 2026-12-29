@@ -18,6 +18,7 @@ class DrilldownRepository(Protocol):
     async def get_raw_events(
         self,
         metric_date: date,
+        end_date: date | None = None,
         device_id: str | None = None,
         app_name: str | None = None,
         category: str | None = None,
@@ -98,18 +99,28 @@ class ClickHouseDrilldownRepository:
     def _get_raw_events_sync(
         self,
         metric_date: date,
+        end_date: date | None,
         device_id: str | None,
         app_name: str | None,
         category: str | None,
         limit: int,
         offset: int,
     ) -> tuple[list[RawEventDrilldownItem], int]:
-        where_clauses = ["event_date = toDate(%(metric_date)s)"]
-        params: dict[str, Any] = {
-            "metric_date": metric_date.isoformat(),
-            "limit": limit,
-            "offset": offset,
-        }
+        if end_date is not None and end_date != metric_date:
+            where_clauses = ["event_date BETWEEN toDate(%(start_date)s) AND toDate(%(end_date)s)"]
+            params: dict[str, Any] = {
+                "start_date": metric_date.isoformat(),
+                "end_date": end_date.isoformat(),
+                "limit": limit,
+                "offset": offset,
+            }
+        else:
+            where_clauses = ["event_date = toDate(%(metric_date)s)"]
+            params = {
+                "metric_date": metric_date.isoformat(),
+                "limit": limit,
+                "offset": offset,
+            }
         if device_id is not None:
             where_clauses.append("device_id = %(device_id)s")
             params["device_id"] = device_id
@@ -171,6 +182,7 @@ class ClickHouseDrilldownRepository:
     async def get_raw_events(
         self,
         metric_date: date,
+        end_date: date | None = None,
         device_id: str | None = None,
         app_name: str | None = None,
         category: str | None = None,
@@ -180,6 +192,7 @@ class ClickHouseDrilldownRepository:
         return await asyncio.to_thread(
             self._get_raw_events_sync,
             metric_date,
+            end_date,
             device_id,
             app_name,
             category,

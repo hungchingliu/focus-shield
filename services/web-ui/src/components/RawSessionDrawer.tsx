@@ -4,6 +4,8 @@ import { categoryColor, formatDuration, formatUtcTime } from "../utils/format";
 
 interface RawSessionDrawerProps {
   selectedApp: AppBreakdownItem | null;
+  scopeLabel?: string;
+  showEventDate?: boolean;
   events: RawEventDrilldownItem[];
   total: number;
   loading: boolean;
@@ -13,6 +15,8 @@ interface RawSessionDrawerProps {
 
 export function RawSessionDrawer({
   selectedApp,
+  scopeLabel,
+  showEventDate = false,
   events,
   total,
   loading,
@@ -37,7 +41,8 @@ export function RawSessionDrawer({
             </div>
             <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
               <Database className="h-3.5 w-3.5 text-amber-500" />
-              ClickHouse OLAP Drill-down • {selectedApp.metric_date} • {selectedApp.device_name}
+              ClickHouse OLAP Drill-down • {scopeLabel || selectedApp.metric_date} •{" "}
+              {selectedApp.device_name}
             </p>
           </div>
           <button
@@ -85,6 +90,7 @@ export function RawSessionDrawer({
                         {ev.title || "(Untitled activity)"}
                       </p>
                       <p className="mt-1 font-mono text-xs text-slate-500">
+                        {showEventDate ? `${ev.event_date.slice(5)} • ` : ""}
                         {formatUtcTime(ev.started_at)} → {formatUtcTime(ev.ended_at)}
                       </p>
                     </div>

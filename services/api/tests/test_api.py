@@ -76,6 +76,7 @@ class FakePostgresRepo:
     async def get_app_breakdown(
         self,
         metric_date: date,
+        end_date: date | None = None,
         device_id: str | None = None,
         category: str | None = None,
         limit: int = 50,
@@ -147,6 +148,7 @@ class FakeClickHouseRepo:
     async def get_raw_events(
         self,
         metric_date: date,
+        end_date: date | None = None,
         device_id: str | None = None,
         app_name: str | None = None,
         category: str | None = None,
@@ -235,10 +237,26 @@ def test_analytics_and_drilldown_routes() -> None:
     assert apps.json()["total"] == 1
     assert apps.json()["items"][0]["app_name"] == "Instagram"
 
+    apps_range = client.get(
+        "/v1/breakdown/apps?from=2026-12-12&to=2026-12-14&category=Social"
+    )
+    assert apps_range.status_code == 200
+    assert apps_range.json()["start_date"] == "2026-12-12"
+    assert apps_range.json()["end_date"] == "2026-12-14"
+    assert apps_range.json()["total"] == 1
+
     events = client.get("/v1/drilldown/events?date=2026-12-14&app_name=Instagram")
     assert events.status_code == 200
     assert events.json()["total"] == 1
     assert events.json()["items"][0]["title"] == "Reels feed"
+
+    events_range = client.get(
+        "/v1/drilldown/events?from=2026-12-12&to=2026-12-14&app_name=Instagram"
+    )
+    assert events_range.status_code == 200
+    assert events_range.json()["start_date"] == "2026-12-12"
+    assert events_range.json()["end_date"] == "2026-12-14"
+    assert events_range.json()["total"] == 1
 
 
 def test_invalid_date_range_returns_standard_error_envelope() -> None:

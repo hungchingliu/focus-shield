@@ -39,6 +39,7 @@ class AnalyticsRepository(Protocol):
     async def get_app_breakdown(
         self,
         metric_date: date,
+        end_date: date | None = None,
         device_id: str | None = None,
         category: str | None = None,
         limit: int = 50,
@@ -180,6 +181,40 @@ ORDER BY total_duration_sec DESC, app_name ASC
 LIMIT :limit OFFSET :offset
 """)
 
+_APP_BREAKDOWN_RANGE_COUNT_SQL = text("""
+SELECT COUNT(*)::INTEGER AS total
+FROM (
+    SELECT 1
+    FROM daily_app_summary
+    WHERE metric_date BETWEEN :start_date AND :end_date
+      AND (CAST(:device_id AS TEXT) IS NULL OR device_id = :device_id)
+      AND (CAST(:category AS TEXT) IS NULL OR category = :category)
+    GROUP BY device_id, source, app_name
+) grouped
+""")
+
+_APP_BREAKDOWN_RANGE_ROWS_SQL = text("""
+SELECT
+    MAX(metric_date) AS metric_date,
+    device_id,
+    MAX(device_name) AS device_name,
+    source,
+    app_name,
+    MODE() WITHIN GROUP (ORDER BY category) AS category,
+    SUM(total_duration_sec)::BIGINT AS total_duration_sec,
+    SUM(session_count)::INTEGER AS session_count,
+    (SUM(total_duration_sec) / GREATEST(SUM(session_count), 1))::INTEGER AS avg_session_sec,
+    MODE() WITHIN GROUP (ORDER BY peak_hour_utc)::SMALLINT AS peak_hour_utc,
+    COALESCE(MAX(NULLIF(sample_title, '')), '') AS sample_title
+FROM daily_app_summary
+WHERE metric_date BETWEEN :start_date AND :end_date
+  AND (CAST(:device_id AS TEXT) IS NULL OR device_id = :device_id)
+  AND (CAST(:category AS TEXT) IS NULL OR category = :category)
+GROUP BY device_id, source, app_name
+ORDER BY total_duration_sec DESC, app_name ASC
+LIMIT :limit OFFSET :offset
+""")
+
 
 class PostgresAnalyticsRepository:
     """Async SQLAlchemy 2.0 repository querying PostgreSQL daily summary tables."""
@@ -270,22 +305,36 @@ class PostgresAnalyticsRepository:
     async def get_app_breakdown(
         self,
         metric_date: date,
+        end_date: date | None = None,
         device_id: str | None = None,
         category: str | None = None,
         limit: int = 50,
         offset: int = 0,
     ) -> tuple[list[AppBreakdownItem], int]:
-        filter_params: dict[str, Any] = {
-            "metric_date": metric_date,
-            "device_id": device_id,
-            "category": category,
-        }
+        is_range = end_date is not None and end_date != metric_date
+        if is_range:
+            filter_params: dict[str, Any] = {
+                "start_date": metric_date,
+                "end_date": end_date,
+                "device_id": device_id,
+                "category": category,
+            }
+            count_sql = _APP_BREAKDOWN_RANGE_COUNT_SQL
+            rows_sql = _APP_BREAKDOWN_RANGE_ROWS_SQL
+        else:
+            filter_params = {
+                "metric_date": metric_date,
+                "device_id": device_id,
+                "category": category,
+            }
+            count_sql = _APP_BREAKDOWN_COUNT_SQL
+            rows_sql = _APP_BREAKDOWN_ROWS_SQL
         row_params = {**filter_params, "limit": limit, "offset": offset}
 
         async with self._engine.connect() as conn:
-            total_res = await conn.execute(_APP_BREAKDOWN_COUNT_SQL, filter_params)
+            total_res = await conn.execute(count_sql, filter_params)
             total = int(total_res.scalar_one())
-            rows_res = await conn.execute(_APP_BREAKDOWN_ROWS_SQL, row_params)
+            rows_res = await conn.execute(rows_sql, row_params)
             rows = rows_res.mappings().all()
 
         items = [

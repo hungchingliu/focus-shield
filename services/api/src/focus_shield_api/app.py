@@ -363,22 +363,38 @@ def create_app(
         "/v1/breakdown/apps",
         response_model=AppBreakdownResponse,
         tags=["Analytics (PostgreSQL)"],
-        summary="Daily app summary breakdown",
+        summary="App summary breakdown (daily or date range)",
         description=(
-            "Returns paginated daily app/activity rollups from PostgreSQL for the "
-            "Drill-down Table widget."
+            "Returns paginated app/activity rollups from PostgreSQL for a single `date` "
+            "or aggregated across an inclusive `from`..`to` range."
         ),
         responses=ERROR_RESPONSES,
     )
     async def get_app_breakdown(
         metric_date: Annotated[
-            date,
+            date | None,
             Query(
                 alias="date",
-                description="Target UTC date (YYYY-MM-DD).",
+                description="Target UTC date (YYYY-MM-DD). Omit when using from/to.",
                 examples=["2026-12-14"],
             ),
-        ],
+        ] = None,
+        from_date: Annotated[
+            date | None,
+            Query(
+                alias="from",
+                description="Inclusive start date (UTC, YYYY-MM-DD) for range aggregation.",
+                examples=["2026-12-12"],
+            ),
+        ] = None,
+        to_date: Annotated[
+            date | None,
+            Query(
+                alias="to",
+                description="Inclusive end date (UTC, YYYY-MM-DD) for range aggregation.",
+                examples=["2026-12-14"],
+            ),
+        ] = None,
         device_id: Annotated[
             str | None,
             Query(description="Optional device filter.", examples=["iphone-15-pro"]),
@@ -398,6 +414,8 @@ def create_app(
     ) -> AppBreakdownResponse:
         return await active_service.get_app_breakdown(
             metric_date=metric_date,
+            start_date=from_date,
+            end_date=to_date,
             device_id=device_id,
             category=category,
             limit=limit,
@@ -408,22 +426,38 @@ def create_app(
         "/v1/drilldown/events",
         response_model=RawEventDrilldownResponse,
         tags=["Drill-down (ClickHouse)"],
-        summary="Raw activity interval drill-down",
+        summary="Raw activity interval drill-down (daily or date range)",
         description=(
             "Queries ClickHouse `raw_activity_events FINAL` (partition-pruned by "
-            "`event_date`) to inspect individual activity intervals for the Raw Session Drawer."
+            "`event_date`) for a single `date` or inclusive `from`..`to` range."
         ),
         responses=ERROR_RESPONSES,
     )
     async def get_raw_events(
         metric_date: Annotated[
-            date,
+            date | None,
             Query(
                 alias="date",
-                description="Target UTC date (YYYY-MM-DD).",
+                description="Target UTC date (YYYY-MM-DD). Omit when using from/to.",
                 examples=["2026-12-14"],
             ),
-        ],
+        ] = None,
+        from_date: Annotated[
+            date | None,
+            Query(
+                alias="from",
+                description="Inclusive start date (UTC, YYYY-MM-DD) for range drill-down.",
+                examples=["2026-12-12"],
+            ),
+        ] = None,
+        to_date: Annotated[
+            date | None,
+            Query(
+                alias="to",
+                description="Inclusive end date (UTC, YYYY-MM-DD) for range drill-down.",
+                examples=["2026-12-14"],
+            ),
+        ] = None,
         device_id: Annotated[
             str | None,
             Query(description="Optional device filter.", examples=["iphone-15-pro"]),
@@ -447,6 +481,8 @@ def create_app(
     ) -> RawEventDrilldownResponse:
         return await active_service.get_raw_events(
             metric_date=metric_date,
+            start_date=from_date,
+            end_date=to_date,
             device_id=device_id,
             app_name=app_name,
             category=category,

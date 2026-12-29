@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -11,6 +12,7 @@ from typing import Protocol
 _HID_IDLE_RE = re.compile(r'"HIDIdleTime"\s*=\s*(\d+)')
 _LS_DISPLAY_NAME_RE = re.compile(r'"LSDisplayName"\s*=\s*"([^"]*)"')
 _LS_BUNDLE_ID_RE = re.compile(r'"CFBundleIdentifier"\s*=\s*"([^"]*)"')
+_LS_PID_RE = re.compile(r'"pid"\s*=\s*(\d+)')
 
 
 @dataclass(frozen=True)
@@ -30,25 +32,39 @@ class WindowSensor(Protocol):
     def sample(self) -> WindowSample | None: ...
 
 
+def parse_lsappinfo_output(stdout: str) -> tuple[str, str, int | None]:
+    """Parse ``lsappinfo info -only name -only bundleid -only pid`` output."""
+    name_match = _LS_DISPLAY_NAME_RE.search(stdout)
+    bundle_match = _LS_BUNDLE_ID_RE.search(stdout)
+    pid_match = _LS_PID_RE.search(stdout)
+    name = name_match.group(1).strip() if name_match else ""
+    bundle = bundle_match.group(1).strip() if bundle_match else ""
+    pid = int(pid_match.group(1)) if pid_match else None
+    return (name, bundle, pid)
+
+
 class MacOSWindowSensor:
     """Native macOS foreground window & hardware idle sensor.
 
-    Uses ``AppKit.NSWorkspace`` and ``Quartz.CGEventSourceSecondsSinceLastEventType``
-    when ``pyobjc`` is installed (zero subprocess overhead, zero special macOS permissions).
-    Automatically falls back to stdlib macOS CLI utilities (``lsappinfo`` + ``ioreg``)
-    with zero Accessibility or Screen Recording prompts if ``pyobjc`` is not installed.
+    Queries macOS LaunchServices live via ``/usr/bin/lsappinfo`` so foreground app
+    detection never goes stale in headless ``launchd`` Python daemons (where
+    ``AppKit.NSWorkspace.frontmostApplication()`` caches without an active Cocoa
+    ``NSRunLoop``). Uses ``Quartz.CGEventSourceSecondsSinceLastEventType`` when
+    ``pyobjc`` is available (with ``/usr/sbin/ioreg`` fallback) for hardware HID idle
+    time, requiring zero Accessibility or Screen Recording prompts.
     """
 
     def __init__(self, *, capture_window_title: bool = False) -> None:
         self._capture_window_title = capture_window_title
-        self._use_pyobjc = self._detect_pyobjc()
+        self._use_quartz = self._detect_quartz()
+        self._lsappinfo_bin = shutil.which("lsappinfo") or "/usr/bin/lsappinfo"
+        self._ioreg_bin = shutil.which("ioreg") or "/usr/sbin/ioreg"
 
     @staticmethod
-    def _detect_pyobjc() -> bool:
+    def _detect_quartz() -> bool:
         if sys.platform != "darwin":
             return False
         try:
-            import AppKit  # noqa: F401
             import Quartz  # noqa: F401
         except ImportError:
             return False
@@ -58,35 +74,14 @@ class MacOSWindowSensor:
         if sys.platform != "darwin":
             return None
         now = datetime.now(tz=UTC)
-        if self._use_pyobjc:
-            return self._sample_pyobjc(now)
-        return self._sample_cli(now)
-
-    def _sample_pyobjc(self, now: datetime) -> WindowSample | None:
-        import AppKit
-        import Quartz
-
-        workspace = AppKit.NSWorkspace.sharedWorkspace()
-        front_app = workspace.frontmostApplication()
-        if front_app is None:
-            return None
-
-        app_name = str(front_app.localizedName() or "").strip()
-        bundle_id = str(front_app.bundleIdentifier() or "").strip()
+        app_name, bundle_id, pid = self._frontmost_app_lsappinfo()
         if not app_name:
             return None
 
-        idle_sec = float(
-            Quartz.CGEventSourceSecondsSinceLastEventType(
-                Quartz.kCGEventSourceStateCombinedSessionState,
-                Quartz.kCGAnyInputEventType,
-            )
-        )
-
+        idle_sec = self._idle_seconds_quartz() if self._use_quartz else self._idle_seconds_ioreg()
         window_title = ""
-        if self._capture_window_title:
-            pid = int(front_app.processIdentifier())
-            window_title = self._pyobjc_window_title(Quartz, pid)
+        if self._capture_window_title and self._use_quartz and pid is not None:
+            window_title = self._quartz_window_title(pid)
 
         return WindowSample(
             app_name=app_name,
@@ -97,15 +92,31 @@ class MacOSWindowSensor:
         )
 
     @staticmethod
-    def _pyobjc_window_title(quartz_mod: object, pid: int) -> str:
-        options = (
-            getattr(quartz_mod, "kCGWindowListOptionOnScreenOnly", 1)
-            | getattr(quartz_mod, "kCGWindowListExcludeDesktopElements", 16)
+    def _idle_seconds_quartz() -> float:
+        import Quartz
+
+        return max(
+            0.0,
+            float(
+                Quartz.CGEventSourceSecondsSinceLastEventType(
+                    Quartz.kCGEventSourceStateCombinedSessionState,
+                    Quartz.kCGAnyInputEventType,
+                )
+            ),
         )
-        copy_fn = getattr(quartz_mod, "CGWindowListCopyWindowInfo", None)
+
+    @staticmethod
+    def _quartz_window_title(pid: int) -> str:
+        import Quartz
+
+        options = (
+            getattr(Quartz, "kCGWindowListOptionOnScreenOnly", 1)
+            | getattr(Quartz, "kCGWindowListExcludeDesktopElements", 16)
+        )
+        copy_fn = getattr(Quartz, "CGWindowListCopyWindowInfo", None)
         if copy_fn is None:
             return ""
-        windows = copy_fn(options, getattr(quartz_mod, "kCGNullWindowID", 0)) or []
+        windows = copy_fn(options, getattr(Quartz, "kCGNullWindowID", 0)) or []
         for win in windows:
             if int(win.get("kCGWindowOwnerPID", -1)) == pid and int(
                 win.get("kCGWindowLayer", -1)
@@ -115,25 +126,11 @@ class MacOSWindowSensor:
                     return name
         return ""
 
-    def _sample_cli(self, now: datetime) -> WindowSample | None:
-        app_name, bundle_id = self._frontmost_app_lsappinfo()
-        if not app_name:
-            return None
-        idle_sec = self._idle_seconds_ioreg()
-        return WindowSample(
-            app_name=app_name,
-            bundle_id=bundle_id,
-            window_title="",
-            idle_sec=idle_sec,
-            observed_at=now,
-        )
-
-    @staticmethod
-    def _frontmost_app_lsappinfo() -> tuple[str, str]:
-        """Read frontmost app via macOS LaunchServices (zero Accessibility/Automation prompts)."""
+    def _frontmost_app_lsappinfo(self) -> tuple[str, str, int | None]:
+        """Read live frontmost app via LaunchServices (zero caching, zero TCC prompts)."""
         try:
             front = subprocess.run(
-                ["lsappinfo", "front"],
+                [self._lsappinfo_bin, "front"],
                 capture_output=True,
                 text=True,
                 timeout=2.0,
@@ -141,29 +138,34 @@ class MacOSWindowSensor:
             )
             asn = front.stdout.strip()
             if front.returncode != 0 or not asn:
-                return ("", "")
+                return ("", "", None)
             info = subprocess.run(
-                ["lsappinfo", "info", "-only", "name", "-only", "bundleid", asn],
+                [
+                    self._lsappinfo_bin,
+                    "info",
+                    "-only",
+                    "name",
+                    "-only",
+                    "bundleid",
+                    "-only",
+                    "pid",
+                    asn,
+                ],
                 capture_output=True,
                 text=True,
                 timeout=2.0,
                 check=False,
             )
         except (OSError, subprocess.SubprocessError):
-            return ("", "")
+            return ("", "", None)
         if info.returncode != 0:
-            return ("", "")
-        name_match = _LS_DISPLAY_NAME_RE.search(info.stdout)
-        bundle_match = _LS_BUNDLE_ID_RE.search(info.stdout)
-        name = name_match.group(1).strip() if name_match else ""
-        bundle = bundle_match.group(1).strip() if bundle_match else ""
-        return (name, bundle)
+            return ("", "", None)
+        return parse_lsappinfo_output(info.stdout)
 
-    @staticmethod
-    def _idle_seconds_ioreg() -> float:
+    def _idle_seconds_ioreg(self) -> float:
         try:
             proc = subprocess.run(
-                ["ioreg", "-c", "IOHIDSystem"],
+                [self._ioreg_bin, "-c", "IOHIDSystem"],
                 capture_output=True,
                 text=True,
                 timeout=2.0,

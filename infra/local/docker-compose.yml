@@ -97,6 +97,7 @@ services:
       - "8080:8080"
     environment:
       AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__DEFAULT_TIMEZONE: Asia/Taipei
       AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://focus_shield:focus_shield@postgres:5432/airflow
       AIRFLOW__CORE__LOAD_EXAMPLES: "false"
       AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
@@ -115,6 +116,7 @@ services:
       POSTGRES_DB: focus_shield
       ALERT_RETENTION_DAYS: "7"
       ALERT_TIMEZONE: Asia/Taipei
+      ROLLUP_TIMEZONE: Asia/Taipei
     volumes:
       - ../../services/airflow/dags:/opt/airflow/dags:ro
     depends_on:
@@ -207,6 +209,7 @@ services:
       CLICKHOUSE_USER: focus_shield
       CLICKHOUSE_PASSWORD: focus_shield
       CLICKHOUSE_DATABASE: focus_shield
+      DISPLAY_TIMEZONE: Asia/Taipei
       API_MODE: all
       KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
       INGEST_API_KEY: focus-shield-ingest-dev-key

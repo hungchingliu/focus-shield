@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any
 
+import pendulum
 from airflow.decorators import dag, task
 from airflow.models.param import Param
 from airflow.operators.python import get_current_context
@@ -36,18 +37,18 @@ def _merge_run_conf() -> tuple[dict[str, Any], str]:
 @dag(
     dag_id="daily_screentime_rollup",
     description=(
-        "Daily & backfill OLAP rollup from ClickHouse raw_activity_events (FINAL) "
-        "to PostgreSQL serving summary tables."
+        "Hourly & backfill OLAP rollup from ClickHouse raw_activity_events (FINAL) "
+        "to PostgreSQL serving summary tables aligned to Asia/Taipei calendar days."
     ),
-    schedule="15 0 * * *",
-    start_date=datetime(2026, 1, 1),
+    schedule="15 * * * *",
+    start_date=pendulum.datetime(2026, 1, 1, tz="Asia/Taipei"),
     catchup=False,
     max_active_runs=1,
     params={
         "metric_date": Param(
             default="",
             type=["null", "string"],
-            description="Single UTC metric date (YYYY-MM-DD). Leave blank to use DAG run ds.",
+            description="Single local metric date (YYYY-MM-DD). Overrides auto_discover when set.",
         ),
         "days": Param(
             default=None,
@@ -59,20 +60,20 @@ def _merge_run_conf() -> tuple[dict[str, Any], str]:
         "start_date": Param(
             default="",
             type=["null", "string"],
-            description="Optional inclusive UTC start date (YYYY-MM-DD) for explicit backfill.",
+            description="Optional inclusive start date (YYYY-MM-DD) for explicit backfill.",
         ),
         "end_date": Param(
             default="",
             type=["null", "string"],
-            description="Optional inclusive UTC end date (YYYY-MM-DD) for range/days window.",
+            description="Optional inclusive end date (YYYY-MM-DD) for range/days window.",
         ),
         "auto_discover": Param(
-            default=False,
+            default=True,
             type="boolean",
-            description="Discover all event_date partitions ingested within lookback_hours.",
+            description="Discover all local dates ingested within lookback_hours (hourly refresh).",
         ),
         "lookback_hours": Param(
-            default=24,
+            default=48,
             type="integer",
             minimum=1,
             maximum=8760,
@@ -99,9 +100,21 @@ def daily_screentime_rollup() -> None:
         settings = RollupSettings()
         logger = configure_logging(settings.service_name)
         conf, default_ds = _merge_run_conf()
-        ch_client = build_clickhouse_client(settings) if conf.get("auto_discover") else None
+        needs_ch = (
+            bool(conf.get("auto_discover"))
+            and not conf.get("start_date")
+            and conf.get("days") in (None, "")
+            and not conf.get("metric_date")
+        )
+        ch_client = build_clickhouse_client(settings) if needs_ch else None
         try:
-            return resolve_target_dates(conf, default_ds, ch_client=ch_client, logger=logger)
+            return resolve_target_dates(
+                conf,
+                default_ds,
+                ch_client=ch_client,
+                rollup_timezone=settings.rollup_timezone,
+                logger=logger,
+            )
         finally:
             if ch_client is not None:
                 ch_client.close()
@@ -113,7 +126,13 @@ def daily_screentime_rollup() -> None:
         ch_client = build_clickhouse_client(settings)
         pg_conn = build_postgres_connection(settings)
         try:
-            rollup_dates_to_postgres(target_dates, ch_client, pg_conn, logger=logger)
+            rollup_dates_to_postgres(
+                target_dates,
+                ch_client,
+                pg_conn,
+                rollup_timezone=settings.rollup_timezone,
+                logger=logger,
+            )
             return target_dates
         finally:
             ch_client.close()

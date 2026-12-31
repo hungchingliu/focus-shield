@@ -55,6 +55,8 @@ spec:
           env:
             - name: AIRFLOW__CORE__EXECUTOR
               value: LocalExecutor
+            - name: AIRFLOW__CORE__DEFAULT_TIMEZONE
+              value: {{ .Values.airflow.rollupTimezone | default "Asia/Taipei" | quote }}
             - name: AIRFLOW__CORE__LOAD_EXAMPLES
               value: "false"
             - name: AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION
@@ -121,6 +123,8 @@ spec:
               value: {{ .Values.airflow.alertRetentionDays | default 7 | quote }}
             - name: ALERT_TIMEZONE
               value: {{ .Values.airflow.alertTimezone | default "Asia/Taipei" | quote }}
+            - name: ROLLUP_TIMEZONE
+              value: {{ .Values.airflow.rollupTimezone | default "Asia/Taipei" | quote }}
           readinessProbe:
             httpGet:
               path: /health

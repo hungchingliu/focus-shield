@@ -54,12 +54,14 @@ class ClickHouseDrilldownRepository:
         username: str,
         password: str,
         database: str,
+        display_timezone: str = "Asia/Taipei",
     ) -> None:
         self._host = host
         self._port = port
         self._username = username
         self._password = password
         self._database = database
+        self._display_timezone = display_timezone
         self._client: Any = None
         self._lock = threading.Lock()
 
@@ -106,21 +108,19 @@ class ClickHouseDrilldownRepository:
         limit: int,
         offset: int,
     ) -> tuple[list[RawEventDrilldownItem], int]:
-        if end_date is not None and end_date != metric_date:
-            where_clauses = ["event_date BETWEEN toDate(%(start_date)s) AND toDate(%(end_date)s)"]
-            params: dict[str, Any] = {
-                "start_date": metric_date.isoformat(),
-                "end_date": end_date.isoformat(),
-                "limit": limit,
-                "offset": offset,
-            }
-        else:
-            where_clauses = ["event_date = toDate(%(metric_date)s)"]
-            params = {
-                "metric_date": metric_date.isoformat(),
-                "limit": limit,
-                "offset": offset,
-            }
+        resolved_end = end_date if end_date is not None else metric_date
+        where_clauses = [
+            "event_date BETWEEN toDate(%(start_date)s) - INTERVAL 1 DAY "
+            "AND toDate(%(end_date)s) + INTERVAL 1 DAY",
+            "toDate(started_at, %(tz)s) BETWEEN toDate(%(start_date)s) AND toDate(%(end_date)s)",
+        ]
+        params: dict[str, Any] = {
+            "start_date": metric_date.isoformat(),
+            "end_date": resolved_end.isoformat(),
+            "tz": self._display_timezone,
+            "limit": limit,
+            "offset": offset,
+        }
         if device_id is not None:
             where_clauses.append("device_id = %(device_id)s")
             params["device_id"] = device_id
@@ -138,7 +138,7 @@ class ClickHouseDrilldownRepository:
         rows_sql = f"""
             SELECT
                 event_id,
-                event_date,
+                toDate(started_at, %(tz)s) AS local_event_date,
                 source,
                 device_id,
                 device_name,

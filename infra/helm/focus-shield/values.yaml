@@ -73,6 +73,7 @@ airflow:
   imageName: focus-shield-airflow
   alertRetentionDays: 7
   alertTimezone: Asia/Taipei
+  rollupTimezone: Asia/Taipei
   service:
     type: ClusterIP
     nodePort: 30080

@@ -112,6 +112,7 @@ def create_app(
             username=cfg.clickhouse_user,
             password=cfg.clickhouse_password,
             database=cfg.clickhouse_database,
+            display_timezone=cfg.display_timezone,
         )
         if enable_query
         else None

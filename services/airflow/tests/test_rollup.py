@@ -283,7 +283,17 @@ def test_resolve_target_dates_all_modes() -> None:
         "2026-12-16",
         ch_client=ch,
     ) == ["2026-12-14", "2026-12-15", "2026-12-16"]
-    assert ch.queries[0][1] == {"lookback_hours": 12}
+    assert ch.queries[0][1] == {"lookback_hours": 12, "rollup_timezone": "Asia/Taipei"}
+
+    # Explicit start_date / metric_date takes precedence even when auto_discover=True
+    assert resolve_target_dates(
+        {"auto_discover": True, "metric_date": "2026-12-10"},
+        "2026-12-16",
+    ) == ["2026-12-10"]
+    assert resolve_target_dates(
+        {"auto_discover": True, "start_date": "2026-12-12", "end_date": "2026-12-13"},
+        "2026-12-16",
+    ) == ["2026-12-12", "2026-12-13"]
 
     # Auto-discover fallback when ClickHouse has no recent partitions
     empty_ch = FakeCHClient(

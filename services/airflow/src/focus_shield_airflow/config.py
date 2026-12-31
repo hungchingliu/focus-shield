@@ -24,3 +24,4 @@ class RollupSettings(BaseSettings):
 
     alert_retention_days: int = 7
     alert_timezone: str = "Asia/Taipei"
+    rollup_timezone: str = "Asia/Taipei"

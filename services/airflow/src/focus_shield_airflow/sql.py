@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 CLICKHOUSE_DISCOVER_DATES_SQL = """
-SELECT DISTINCT toString(event_date) AS metric_date
+SELECT DISTINCT toString(toDate(started_at, %(rollup_timezone)s)) AS metric_date
 FROM focus_shield.raw_activity_events
 WHERE ingested_at >= now64(3) - INTERVAL %(lookback_hours)s HOUR
 ORDER BY metric_date ASC
@@ -9,56 +9,66 @@ ORDER BY metric_date ASC
 
 CLICKHOUSE_DEVICE_ROLLUP_SQL = """
 WITH
+    scoped AS (
+        SELECT
+            toDate(started_at, %(rollup_timezone)s) AS local_date,
+            device_id,
+            device_name,
+            app_name,
+            category,
+            duration_sec
+        FROM focus_shield.raw_activity_events FINAL
+        WHERE event_date BETWEEN toDate(%(metric_date)s) - INTERVAL 1 DAY
+                             AND toDate(%(metric_date)s) + INTERVAL 1 DAY
+          AND toDate(started_at, %(rollup_timezone)s) = toDate(%(metric_date)s)
+    ),
     base AS (
         SELECT
-            event_date,
+            local_date,
             device_id,
             anyLast(device_name)         AS device_name,
             toInt64(sum(duration_sec))   AS total_duration_sec,
             toInt32(count())             AS session_count,
             toInt32(uniqExact(app_name)) AS unique_apps_count
-        FROM focus_shield.raw_activity_events FINAL
-        WHERE event_date = toDate(%(metric_date)s)
-        GROUP BY event_date, device_id
+        FROM scoped
+        GROUP BY local_date, device_id
     ),
     cat_ranked AS (
         SELECT
-            event_date,
+            local_date,
             device_id,
             argMax(category, cat_dur) AS top_category
         FROM (
             SELECT
-                event_date,
+                local_date,
                 device_id,
                 category,
                 sum(duration_sec) AS cat_dur
-            FROM focus_shield.raw_activity_events FINAL
-            WHERE event_date = toDate(%(metric_date)s)
-            GROUP BY event_date, device_id, category
-            ORDER BY event_date, device_id, cat_dur DESC, category ASC
+            FROM scoped
+            GROUP BY local_date, device_id, category
+            ORDER BY local_date, device_id, cat_dur DESC, category ASC
         )
-        GROUP BY event_date, device_id
+        GROUP BY local_date, device_id
     ),
     app_ranked AS (
         SELECT
-            event_date,
+            local_date,
             device_id,
             argMax(app_name, app_dur) AS top_app
         FROM (
             SELECT
-                event_date,
+                local_date,
                 device_id,
                 app_name,
                 sum(duration_sec) AS app_dur
-            FROM focus_shield.raw_activity_events FINAL
-            WHERE event_date = toDate(%(metric_date)s)
-            GROUP BY event_date, device_id, app_name
-            ORDER BY event_date, device_id, app_dur DESC, app_name ASC
+            FROM scoped
+            GROUP BY local_date, device_id, app_name
+            ORDER BY local_date, device_id, app_dur DESC, app_name ASC
         )
-        GROUP BY event_date, device_id
+        GROUP BY local_date, device_id
     )
 SELECT
-    toString(b.event_date) AS metric_date,
+    toString(b.local_date) AS metric_date,
     b.device_id            AS device_id,
     b.device_name          AS device_name,
     b.total_duration_sec   AS total_duration_sec,
@@ -68,28 +78,30 @@ SELECT
     a.top_app              AS top_app
 FROM base AS b
 INNER JOIN cat_ranked AS c
-    ON b.event_date = c.event_date AND b.device_id = c.device_id
+    ON b.local_date = c.local_date AND b.device_id = c.device_id
 INNER JOIN app_ranked AS a
-    ON b.event_date = a.event_date AND b.device_id = a.device_id
+    ON b.local_date = a.local_date AND b.device_id = a.device_id
 ORDER BY b.device_id ASC
 """
 
 CLICKHOUSE_CATEGORY_ROLLUP_SQL = """
 SELECT
-    toString(event_date)       AS metric_date,
+    toString(toDate(started_at, %(rollup_timezone)s)) AS metric_date,
     device_id,
     category,
     toInt64(sum(duration_sec)) AS total_duration_sec,
     toInt32(count())           AS session_count
 FROM focus_shield.raw_activity_events FINAL
-WHERE event_date = toDate(%(metric_date)s)
-GROUP BY event_date, device_id, category
+WHERE event_date BETWEEN toDate(%(metric_date)s) - INTERVAL 1 DAY
+                     AND toDate(%(metric_date)s) + INTERVAL 1 DAY
+  AND toDate(started_at, %(rollup_timezone)s) = toDate(%(metric_date)s)
+GROUP BY metric_date, device_id, category
 ORDER BY device_id ASC, total_duration_sec DESC, category ASC
 """
 
 CLICKHOUSE_APP_ROLLUP_SQL = """
 SELECT
-    toString(event_date)                    AS metric_date,
+    toString(toDate(started_at, %(rollup_timezone)s)) AS metric_date,
     device_id,
     anyLast(device_name)                    AS device_name,
     source,
@@ -101,8 +113,10 @@ SELECT
     toInt16(topK(1)(toHour(started_at))[1]) AS peak_hour_utc,
     anyLast(title)                          AS sample_title
 FROM focus_shield.raw_activity_events FINAL
-WHERE event_date = toDate(%(metric_date)s)
-GROUP BY event_date, device_id, source, app_name
+WHERE event_date BETWEEN toDate(%(metric_date)s) - INTERVAL 1 DAY
+                     AND toDate(%(metric_date)s) + INTERVAL 1 DAY
+  AND toDate(started_at, %(rollup_timezone)s) = toDate(%(metric_date)s)
+GROUP BY metric_date, device_id, source, app_name
 ORDER BY device_id ASC, total_duration_sec DESC, app_name ASC
 """
 

@@ -45,6 +45,7 @@ class ApiSettings(BaseSettings):
     clickhouse_user: str = "focus_shield"
     clickhouse_password: str = "focus_shield"
     clickhouse_database: str = "focus_shield"
+    display_timezone: str = "Asia/Taipei"
 
     @property
     def postgres_async_dsn(self) -> str:

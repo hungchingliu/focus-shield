@@ -116,20 +116,22 @@ def discover_dirty_dates(
     ch_client: ClickHouseQueryClient,
     *,
     lookback_hours: int = 24,
+    rollup_timezone: str = "Asia/Taipei",
     logger: structlog.stdlib.BoundLogger | None = None,
 ) -> list[str]:
-    """Return sorted ISO event_date values ingested into ClickHouse within lookback_hours."""
+    """Return sorted local-TZ metric_date values ingested into ClickHouse within lookback_hours."""
     if lookback_hours < 1 or lookback_hours > 8760:
         raise ValueError(f"lookback_hours must be between 1 and 8760 (got {lookback_hours})")
     log = logger or configure_logging()
     result = ch_client.query(
         CLICKHOUSE_DISCOVER_DATES_SQL,
-        parameters={"lookback_hours": lookback_hours},
+        parameters={"lookback_hours": lookback_hours, "rollup_timezone": rollup_timezone},
     )
     dates = sorted({str(row[0]) for row in result.result_rows if row and row[0]})
     log.info(
         "clickhouse_dirty_dates_discovered",
         lookback_hours=lookback_hours,
+        rollup_timezone=rollup_timezone,
         dates_count=len(dates),
         dates=dates,
     )
@@ -141,26 +143,16 @@ def resolve_target_dates(
     default_ds: str,
     ch_client: ClickHouseQueryClient | None = None,
     *,
+    rollup_timezone: str = "Asia/Taipei",
     logger: structlog.stdlib.BoundLogger | None = None,
 ) -> list[str]:
-    """Resolve DAG run configuration into an ordered list of target UTC ISO dates."""
+    """Resolve DAG run configuration into an ordered list of target ISO calendar dates.
+
+    Explicit manual parameters (`start_date`, `days`, `metric_date`) always take precedence
+    over `auto_discover` so ad-hoc backfills work even when `auto_discover` defaults to True.
+    """
     log = logger or configure_logging()
     cfg = conf or {}
-
-    if _parse_bool(cfg.get("auto_discover")):
-        if ch_client is None:
-            raise ValueError("ClickHouse client is required when auto_discover is enabled")
-        raw_lookback = cfg.get("lookback_hours", 24)
-        lookback_hours = 24 if raw_lookback in (None, "") else int(raw_lookback)
-        discovered = discover_dirty_dates(ch_client, lookback_hours=lookback_hours, logger=log)
-        if discovered:
-            return discovered
-        log.warning(
-            "rollup_auto_discover_empty_fallback",
-            lookback_hours=lookback_hours,
-            fallback_date=default_ds,
-        )
-        return [date.fromisoformat(default_ds).isoformat()]
 
     start_raw = _clean_str(cfg.get("start_date"))
     end_raw = _clean_str(cfg.get("end_date"))
@@ -192,6 +184,26 @@ def resolve_target_dates(
     if metric_raw:
         return [date.fromisoformat(metric_raw).isoformat()]
 
+    if _parse_bool(cfg.get("auto_discover")):
+        if ch_client is None:
+            raise ValueError("ClickHouse client is required when auto_discover is enabled")
+        raw_lookback = cfg.get("lookback_hours", 48)
+        lookback_hours = 48 if raw_lookback in (None, "") else int(raw_lookback)
+        discovered = discover_dirty_dates(
+            ch_client,
+            lookback_hours=lookback_hours,
+            rollup_timezone=rollup_timezone,
+            logger=log,
+        )
+        if discovered:
+            return discovered
+        log.warning(
+            "rollup_auto_discover_empty_fallback",
+            lookback_hours=lookback_hours,
+            fallback_date=default_ds,
+        )
+        return [date.fromisoformat(default_ds).isoformat()]
+
     return [date.fromisoformat(default_ds).isoformat()]
 
 
@@ -200,17 +212,24 @@ def rollup_dates_to_postgres(
     ch_client: ClickHouseQueryClient,
     pg_conn: PostgresConnectionLike,
     *,
+    rollup_timezone: str = "Asia/Taipei",
     logger: structlog.stdlib.BoundLogger | None = None,
 ) -> dict[str, dict[str, int]]:
-    """Extract and atomically upsert daily summaries for every date in metric_dates."""
+    """Extract and atomically overwrite daily summaries for every date in metric_dates."""
     log = logger or configure_logging()
     results: dict[str, dict[str, int]] = {}
     for metric_date in metric_dates:
-        payload = extract_clickhouse_rollups(metric_date, ch_client, logger=log)
+        payload = extract_clickhouse_rollups(
+            metric_date,
+            ch_client,
+            rollup_timezone=rollup_timezone,
+            logger=log,
+        )
         results[metric_date] = upsert_postgres_summaries(payload, pg_conn, logger=log)
     log.info(
         "batch_rollup_completed",
         dates_count=len(metric_dates),
+        rollup_timezone=rollup_timezone,
         start_date=metric_dates[0] if metric_dates else "",
         end_date=metric_dates[-1] if metric_dates else "",
     )
@@ -238,11 +257,13 @@ def verify_rollup_quality_for_dates(
 def extract_clickhouse_rollups(
     metric_date: str,
     ch_client: ClickHouseQueryClient,
+    *,
+    rollup_timezone: str = "Asia/Taipei",
     logger: structlog.stdlib.BoundLogger | None = None,
 ) -> dict[str, Any]:
-    """Extract deduplicated (FINAL) device, category, and app rollups for metric_date."""
+    """Extract deduplicated (FINAL) device, category, and app rollups for local metric_date."""
     log = logger or configure_logging()
-    params = {"metric_date": metric_date}
+    params = {"metric_date": metric_date, "rollup_timezone": rollup_timezone}
 
     device_rows = _rows_to_dicts(ch_client.query(CLICKHOUSE_DEVICE_ROLLUP_SQL, parameters=params))
     category_rows = _rows_to_dicts(
